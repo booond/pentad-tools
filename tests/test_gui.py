@@ -1,0 +1,153 @@
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+try:
+    from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from pentad_tools.gui import Window
+except ImportError:
+    Window = None
+
+
+@unittest.skipUnless(Window, "Install PySide6-Essentials for the GUI smoke tests")
+class Gui(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication(["pentad-tools-test"])
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.w = Window()
+        self.w.show()
+        QTest.qWait(20)
+        self.addCleanup(self.dispose_window)
+
+    def dispose_window(self):
+        self.w.close()
+        self.w.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        QApplication.processEvents()
+
+    def select(self, name):
+        self.w.tool.setCurrentIndex(self.w.tool.findData(name))
+
+    def click_run(self):
+        result = []
+        loop = QEventLoop()
+
+        def receive(response):
+            result.append(response)
+            loop.quit()
+
+        self.w.finished.connect(receive)
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(loop.quit)
+        timer.start(15000)
+        QTest.mouseClick(self.w.run, Qt.MouseButton.LeftButton)
+        if not result:
+            loop.exec()
+        timer.stop()
+        self.w.finished.disconnect(receive)
+        self.assertTrue(result, "no job completion")
+        return result[0]
+
+    def test_manual_run_only_then_handle_real_result(self):
+        self.select("checksum")
+        src = self.root / "input.txt"
+        src.write_text("demo")
+        self.w.add_files([src, src])
+        self.assertEqual(self.w.inputs.count(), 1)
+        self.assertIsNone(self.w.job)
+        self.assertTrue(self.w.run.isEnabled())
+        r = self.click_run()
+        self.assertTrue(r["ok"], r)
+        self.assertIn(hashlib.sha256(b"demo").hexdigest(), self.w.result.toPlainText())
+        self.w.inputs.selectAll()
+        QTest.mouseClick(self.w.remove, Qt.MouseButton.LeftButton)
+        self.assertFalse(self.w.run.isEnabled())
+        self.assertEqual(self.w.inputs.count(), 0)
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
+    def test_gui_creates_real_webp_and_preserves_input(self):
+        from test_standalone import png_bytes
+
+        initial = png_bytes()
+        src = self.root / "світлина.png"
+        src.write_bytes(initial)
+        self.select("image.convert")
+        self.w.add_files([src])
+        self.w.option.setCurrentText("webp")
+        self.assertFalse((self.root / "світлина.webp").exists())
+        r = self.click_run()
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((self.root / "світлина.webp").read_bytes()[8:12], b"WEBP")
+        self.assertEqual(src.read_bytes(), initial)
+
+    def test_keyboard_reorder_and_same_name_inputs(self):
+        for folder in ("One", "Two"):
+            (self.root / folder).mkdir()
+            (self.root / folder / "scan.pdf").write_bytes(b"fixture")
+        self.select("pdf.merge")
+        self.w.add_files([self.root / "One/scan.pdf", self.root / "Two/scan.pdf"])
+        self.assertNotEqual(self.w.inputs.item(0).text(), self.w.inputs.item(1).text())
+        self.w.inputs.setCurrentRow(1)
+        self.w.inputs.setFocus()
+        QTest.keyClick(self.w.inputs, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+        self.assertIn("Two", self.w.inputs.item(0).text())
+        self.assertIsNone(self.w.job)
+
+    def test_cancel_stops_real_helper_and_does_not_publish(self):
+        from unittest.mock import patch
+        from time import monotonic
+
+        marker = self.root / "started"
+        tool = self.root / "magick"
+        tool.write_text('#!/bin/sh\nprintf 1 > "$TEST_BACKEND_MARKER"\nexec sleep 30\n')
+        tool.chmod(0o700)
+        source = self.root / "test.ppm"
+        source.write_bytes(b"P6\n1 1\n255\nabc")
+        with patch.dict(
+            os.environ,
+            PATH=str(self.root) + os.pathsep + os.environ.get("PATH", ""),
+            TEST_BACKEND_MARKER=str(marker),
+        ):
+            self.select("image.convert")
+            self.w.add_files([source])
+            out = []
+            self.w.finished.connect(out.append)
+            QTest.mouseClick(self.w.run, Qt.MouseButton.LeftButton)
+            until = monotonic() + 3
+            while not marker.exists() and monotonic() < until:
+                QTest.qWait(15)
+            self.assertTrue(marker.exists())
+            QTest.mouseClick(self.w.cancel, Qt.MouseButton.LeftButton)
+            until = monotonic() + 4
+            while not out and monotonic() < until:
+                QTest.qWait(15)
+            self.assertTrue(out and out[0].get("cancelled"), out)
+            self.assertFalse((self.root / "test.jpg").exists())
+            self.assertFalse(any(self.root.glob(".pentad-tool-*")))
+
+    def test_missing_dependency_and_mixed_state(self):
+        from unittest.mock import patch
+
+        self.select("pdf.merge")
+        self.assertFalse(self.w.run.isEnabled())
+        with patch("pentad_tools.catalog.which", return_value=None):
+            self.w.refresh()
+            self.assertIn("qpdf", self.w.state.text())
+            self.assertFalse(self.w.run.isEnabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

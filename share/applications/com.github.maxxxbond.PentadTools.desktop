@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Pentad Tools
+Comment=Convert and inspect local files
+Exec=pentad-tools gui %F
+Icon=applications-utilities
+Terminal=false
+Categories=Utility;Graphics;
+StartupNotify=true

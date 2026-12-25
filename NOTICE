@@ -1,0 +1,38 @@
+Pentad Tools — attribution and source notice
+
+Pentad Tools is extracted from maxxxbond/pentad, authored by Maksym
+Bondarenko (maxxxbond) and Pentad contributors; individual authorship
+is recorded in the upstream Git history. Source baseline:
+https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0
+The six existing file-operation engine modules are reproduced verbatim;
+see docs/PROVENANCE.md for source paths and SHA-256 digests. The CLI,
+Qt host, packaging and tests added for this extraction are GPL-3.0-only,
+as is the inherited Pentad engine. See LICENSE. Pentad marks remain
+subject to the original TRADEMARK.md.
+
+The complete original upstream LICENSES directory is reproduced
+unchanged to retain parent-project notices. It is an inherited inventory,
+not a statement that every referenced asset is shipped by Pentad Tools.
+Specifically, this extraction does not include the following upstream
+third-party assets, data or adapted UI implementations:
+
+  dankmaterialshell-MIT.txt — wallpaper shader adaptations
+  emoji-emojibase-MIT.txt — Emojibase data
+  emoji-emojilib-MIT.txt — Emojilib word associations
+  emoji-fflate-MIT.txt — fflate JavaScript decompression
+  fluent-icons-MIT.txt — Microsoft Fluent System Icons
+  geist-OFL-1.1.txt — Geist fonts
+  kokonutui-MIT.txt — Kokonut UI wheel picker motion reference
+  material-symbols-Apache-2.0.txt — Google Material Symbols
+  simple-icons-CC0-1.0.txt — Simple Icons
+  smoothui-MIT.txt — SmoothUI Scrubber reference
+  tabler-icons-MIT.txt — Tabler Icons
+
+Full parent attribution and asset provenance:
+https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/docs/third-party
+
+The standalone wheel contains Python source and a desktop-entry file,
+without vendored Qt/PySide, codecs, FFmpeg, ImageMagick, Poppler,
+Tesseract or qpdf. Optional independently installed dependencies carry
+their own respective notices and licenses. No extra rights to those
+works or to third-party marks are granted by the project license.

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pentad-tools"
+version = "0.1.0a1"
+description = "Local Linux file tools, independent of the desktop shell"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "TRADEMARK.md", "LICENSES/*.txt", "NOTICE"]
+authors = [{name = "Pentad contributors"}]
+classifiers = ["Operating System :: POSIX :: Linux"]
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.5,<7"]
+
+[project.scripts]
+pentad-tools = "pentad_tools.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.data-files]
+"share/applications" = ["share/applications/com.github.maxxxbond.PentadTools.desktop"]
