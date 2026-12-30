@@ -33,6 +33,36 @@ def image_convert(job, options):
     return {}
 
 
+# Backported from Pentad Shell 7833a2c (GPL-3.0-only).
+def _reject_animated_png(path):
+    """Some PNG coders expose only APNG's default image, even to identify -ping.
+    A valid APNG must declare acTL before the first IDAT. Seek over chunks; never
+    allocate from a file-supplied length or rely on its extension or decoder frame count.
+    """
+    with path.open('rb') as stream:
+        if stream.read(8) != b'\x89PNG\r\n\x1a\n':
+            return
+        end = stream.seek(0, 2)
+        stream.seek(8)
+        for index in range(4096):
+            header = stream.read(8)
+            if len(header) != 8:
+                break
+            length, kind = int.from_bytes(header[:4], 'big'), header[4:]
+            if length > 0x7fffffff or stream.tell() + length + 4 > end:
+                break
+            if index == 0 and (kind != b'IHDR' or length != 13):
+                break
+            if kind in (b'acTL', b'fcTL', b'fdAT'):
+                raise ToolError('Cannot edit this animated PNG without losing frames')
+            if kind == b'IDAT':
+                return
+            if kind == b'IEND':
+                break
+            stream.seek(length + 4, 1)
+        raise ToolError('Could not validate the PNG header')
+
+
 def image_resize(job, options):
     size = choice(options, 'size', ('3840', '2560', '1920', '1280', '640', '50%'), '1920')
     geometry = size if size.endswith('%') else f'{size}x{size}>'
@@ -41,6 +71,7 @@ def image_resize(job, options):
         name = job.link(path)
         suffix = _image_suffix(path)
         out = job.scratch(name + '.out' + suffix)
+        _reject_animated_png(job.work / name)
         _magick(job, [name, '-auto-orient', '-resize', geometry, out.name])
         job.publish(out, f'{split_name(path.name)[0]}-{label}', suffix)
     return {}
