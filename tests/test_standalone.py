@@ -115,6 +115,29 @@ class Contract(unittest.TestCase):
         self.assertEqual(data["protocol"], 1)
         self.assertSetEqual(set(TOOLS), {s["id"] for s in data["operations"]})
 
+    def test_cli_exec_preserves_protocol_and_isolated_runner(self):
+        import unittest.mock as mock
+        from pentad_tools.cli import main
+
+        expected = runner_argv()
+        self.assertIn("-I", expected)
+        with mock.patch("pentad_tools.cli.os.execv") as launch:
+            # A real successful execv never returns; the stand-in stops here.
+            launch.side_effect = SystemExit(0)
+            with self.assertRaises(SystemExit):
+                main(["run", "--protocol", "2"])
+        command = expected[:-1] + ["2"]
+        launch.assert_called_once_with(command[0], command)
+        path = self.root / "test.bin"
+        path.write_bytes(b"abc")
+        request = json.dumps({"operation":"checksum", "inputs":[path.as_uri()]}).encode()
+        for protocol in ("1", "2"):
+            cmd = [sys.executable, "-m", "pentad_tools", "run", "--protocol", protocol]
+            proc = subprocess.run(cmd, input=request, cwd=self.root, env=self.env, capture_output=True, timeout=30)
+            self.assertEqual(proc.stderr,b"")
+            self.assertEqual(json.loads(proc.stdout),self.run_raw(request,protocol))
+            self.assertEqual(proc.returncode,0 if protocol == "1" else 1)
+
     def test_exact_unicode_paths_and_checksum(self):
         src = self.root / "зразок #1%.bin"
         src.write_bytes(b"abc")
