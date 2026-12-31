@@ -422,10 +422,27 @@ def image_ocr_words(job, options, *, resolved_language=None):
 
 
 def image_barcode(job, options):
-    found = []
-    for path in each(job.inputs):
-        code, out, _ = run(['zbarimg', '--quiet', '--raw', job.link(path)], job.work, 60, ok_codes=(0, 4))
-        if code == 0:
-            found.append(out.decode('utf-8', 'replace').strip())
-    text = '\n'.join(found)
-    return {'text': text[:MAX_TEXT], 'summary': f'{len(text.splitlines())} code{"s" if len(text.splitlines()) != 1 else ""} found' if text else 'No QR code or barcode found'}
+    from pentad_tool_barcode import decode_image, public_code, MAX_CODES, MAX_TOTAL_BYTES
+    codes, texts = [], []
+    total = 0
+    truncated = False
+    for index, path in enumerate(each(job.inputs)):
+        for record in decode_image(job.link(path), job.work, qr_only=options.get('qrOnly') is True):
+            if len(codes) >= MAX_CODES or total + len(record['data']) > MAX_TOTAL_BYTES:
+                truncated = True
+                break
+            total += len(record['data'])
+            code = public_code(record, index)
+            codes.append(code)
+            if code['text'] is not None:
+                texts.append(code['text'])
+        if truncated:
+            break
+    count = len(codes)
+    binary = count - len(texts)
+    summary = f'{count} code{"s" if count != 1 else ""} found' if codes else 'No QR code or barcode found'
+    if binary:
+        summary += f' ({binary} non-UTF-8)'
+    if truncated:
+        summary += ' (result limit reached)'
+    return {'text': '\n'.join(texts), 'codes': codes, 'summary': summary, 'truncated': truncated}

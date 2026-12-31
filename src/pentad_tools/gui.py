@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QCheckBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -181,6 +182,10 @@ class Window(QMainWindow):
                 widget.addItems(field.choices)
                 widget.setCurrentText(field.default)
                 widget.currentTextChanged.connect(self.refresh)
+            elif field.kind == "boolean":
+                widget = QCheckBox()
+                widget.setChecked(field.default)
+                widget.toggled.connect(self.refresh)
             else:
                 widget = QLineEdit(field.default)
                 widget.setMaxLength(1000 if field.kind == "pages" else 200)
@@ -209,7 +214,11 @@ class Window(QMainWindow):
                 name: (
                     widget.currentText()
                     if isinstance(widget, QComboBox)
-                    else widget.text()
+                    else (
+                        widget.isChecked()
+                        if isinstance(widget, QCheckBox)
+                        else widget.text()
+                    )
                 )
                 for name, widget in self.extra_widgets.items()
             }

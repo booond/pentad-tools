@@ -22,3 +22,7 @@ From [Pentad `cd15008`](https://github.com/maxxxbond/pentad/tree/cd15008ec52ec58
 - `pentad_file_tool.py`: adapted dispatch imports for `image.frame` and `image.crop`; other existing actions remain unchanged. No speech/provider/branding implementation imported.
 
 No parallel resize/crop implementation is introduced. These files are synchronized as a migration step; Shell should eventually consume the reviewed and pinned Tools owner, not evolve its older copy. Original Shell geometry/HEIF/MPO test suites (17 cases) were verified against this synchronized engine.
+
+## Shared barcode decoder (2026-12-31)
+
+The new local barcode module builds on the QR parser concept in GPL-3.0-only [Pentad Capture `cd81654`](https://github.com/maxxxbond/pentad-capture/blob/cd81654f2913078cfd8ca7fa932484b1de0887f3/src/pentad_capture/qr.py), but preserves original bytes/CR, supports both QR and other types, bounds subprocess streams, and verifies ZBar Base64 metadata against raw output when required. `pentad_tool_image.py` delegates its previous raw scanner to this owner; `pentad_tool_core.py` adds optional output bounds to the existing supervised child runner. No new required dependency or unrelated engine changes.

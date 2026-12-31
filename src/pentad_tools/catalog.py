@@ -194,6 +194,7 @@ TOOLS = {
             ("zbarimg",),
             maximum=20,
             read_only=True,
+            extra=(Field("qrOnly", "boolean", default=False, label="QR codes only"),),
         ),
         Tool("pdf.merge", "Merge PDFs", ("pdf",), ("qpdf",), minimum=2),
         Tool(
