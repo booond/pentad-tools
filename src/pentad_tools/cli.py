@@ -47,6 +47,10 @@ def main(argv=None):
                             "requires": x.requires,
                             "missing": x.missing(),
                             "options": ({x.option: x.choices} if x.option else {}),
+                            "optionFields": [field.describe() for field in x.fields],
+                            "readOnly": x.read_only,
+                            "gui": x.gui,
+                            "extensions": x.extensions,
                         }
                         for x in TOOLS.values()
                     ],

@@ -1,6 +1,6 @@
 # Source provenance
 
-Source: maxxxbond/pentad, GPL-3.0-only, commit `d919cbbad847f3a42c56f28c730b0ede15f529d0`. Authors: maxxxbond and the Pentad contributors (see upstream Git history). Retained byte-for-byte, with corresponding SHA-256 values:
+Source: maxxxbond/pentad, GPL-3.0-only, commit `d919cbbad847f3a42c56f28c730b0ede15f529d0`. Authors: maxxxbond and the Pentad contributors (see upstream Git history). Initial extraction byte-for-byte, with corresponding source SHA-256 values:
 
 - `tools/pentad_file_tool.py` → `src/pentad_tools/engine/pentad_file_tool.py`: `c3d40cdffe4bb203ff8d5e5dd56d1530bfd05d6182729cf3e5eb7d80092964d7`
 - `tools/pentad_tool_archive.py` → `src/pentad_tools/engine/pentad_tool_archive.py`: `17670274ae1b110eb47a3b4bbe4f60305d386c5a95ea9ed55a01479e3379ea05`
@@ -9,6 +9,16 @@ Source: maxxxbond/pentad, GPL-3.0-only, commit `d919cbbad847f3a42c56f28c730b0ede
 - `tools/pentad_tool_media.py` → `src/pentad_tools/engine/pentad_tool_media.py`: `647abb64314383fd2fea79375314f17495171d130b5a9577723ba12d119cd70d`
 - `tools/pentad_tool_pdf.py` → `src/pentad_tools/engine/pentad_tool_pdf.py`: `1efb302604e1fcaa2673849bce8605ada0ceb5c36f5af8d794c2d2ea8cb27c12`
 
-The local registry publishes only the nine documented operations. Upstream files include other functions that are not public standalone entrypoints. New host, protocols, tests and packaging: GPL-3.0-only. This checkout does not bundle Qt, encoders or codecs.
+The local registry now exposes 25 documented operations, of which 22 are available in the basic Qt form. Upstream files include other functions that are not public standalone entrypoints. New host, protocols, tests and packaging: GPL-3.0-only. This checkout does not bundle Qt, encoders or codecs.
 
 The original `LICENSE`, `TRADEMARK.md`, and all eleven files under `LICENSES/` are retained byte-for-byte from the same commit, including notices for assets used elsewhere in Pentad. The [NOTICE](../NOTICE) and [third-party scope](third-party/README.md) distinguish this inherited inventory from the standalone wheel contents.
+
+## Image geometry synchronization (2026-12-31)
+
+From [Pentad `cd15008`](https://github.com/maxxxbond/pentad/tree/cd15008ec52ec58d0e1e8dfabb99ace8bf6fe921), GPL-3.0-only:
+
+- `tools/pentad_tool_image.py` → `src/pentad_tools/engine/pentad_tool_image.py`: `4502028f80150efa1c3ea3d38c41138cd8b1705fd9bbea12bf54c8ad7bccf9a3` (exact current source, including the APNG refusal already proposed in #1).
+- `tools/pentad_tool_heif.py` → `src/pentad_tools/engine/pentad_tool_heif.py`: `58cd74b00c85200aac24118ee193da6ff8e7df492d54e554ec106950d51d8f6f` (exact current source).
+- `pentad_file_tool.py`: adapted dispatch imports for `image.frame` and `image.crop`; other existing actions remain unchanged. No speech/provider/branding implementation imported.
+
+No parallel resize/crop implementation is introduced. These files are synchronized as a migration step; Shell should eventually consume the reviewed and pinned Tools owner, not evolve its older copy. Original Shell geometry/HEIF/MPO test suites (17 cases) were verified against this synchronized engine.

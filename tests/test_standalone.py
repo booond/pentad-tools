@@ -176,7 +176,10 @@ class Contract(unittest.TestCase):
             ],
             check=True,
         )
-        r = self.job("image.ocr", [src])
+        packs = self.job("ocr.languages", [])
+        self.assertTrue(packs["ok"], packs)
+        self.assertIn("eng", packs["languages"])
+        r = self.job("image.ocr", [src], language="eng")
         self.assertTrue(r["ok"], r)
         self.assertIn("DESKTOP TOOLS", r["text"].upper())
         self.assertEqual(r.get("outputs"), [])
@@ -249,16 +252,31 @@ class Contract(unittest.TestCase):
             "pdf.images",
         }
         self.assertTrue(added <= set(TOOLS))
-        self.assertEqual(len(TOOLS), 17)
+        self.assertEqual(len(TOOLS), 25)
+        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 22)
         for op, spec in TOOLS.items():
             with self.subTest(op=op):
-                _, engine_min, engine_max = OPERATIONS[op]
+                _, engine_min, engine_max = OPERATIONS.get(op, (None, 0, 0))
+                if op not in OPERATIONS:
+                    self.assertEqual(op, "ocr.languages")
                 self.assertGreaterEqual(spec.minimum, engine_min)
                 self.assertLessEqual(spec.maximum, engine_max)
                 inputs = ["file:///fixture"] * spec.minimum
-                valid = validate(dict(operation=op, inputs=inputs, options={}))
+                params = {"pages": "1"} if op in ("pdf.extract", "pdf.delete") else {}
+                if op == "image.crop":
+                    params = dict(
+                        x="0",
+                        y="0",
+                        cropWidth="1",
+                        cropHeight="1",
+                        sourceStamp="1:2:3:4:5",
+                    )
+                valid = validate(dict(operation=op, inputs=inputs, options=params))
                 if spec.option:
-                    self.assertEqual(valid["options"], {spec.option: spec.choices[0]})
+                    self.assertEqual(valid["options"][spec.option], spec.choices[0])
+                if op in ("pdf.extract", "pdf.delete", "image.crop"):
+                    with self.assertRaises(ValueError):
+                        validate(dict(operation=op, inputs=inputs, options={}))
                 with self.assertRaises(ValueError):
                     validate(
                         dict(
@@ -408,7 +426,37 @@ class Contract(unittest.TestCase):
         for page in pages:
             self.assertEqual(objects["obj:" + page["object"]]["value"]["/Rotate"], 90)
         self.assertEqual(merged.read_bytes(), original)
-        self.assertFalse(self.job("pdf.rotate", [merged], angle="90", pages="1")["ok"])
+        single = self.job("pdf.rotate", [merged], angle="180", pages="1")
+        self.assertTrue(single["ok"], single)
+        partial = self.root / single["outputs"][0]["name"]
+        structure = json.loads(
+            subprocess.check_output(["qpdf", "--json", str(partial)], env=self.env)
+        )
+        pages, objects = structure["pages"], structure["qpdf"][1]
+        rotations = [
+            objects["obj:" + page["object"]]["value"].get("/Rotate", 0)
+            for page in pages
+        ]
+        self.assertEqual(rotations, [180, 0])
+        self.assertFalse(self.job("pdf.rotate", [merged], angle="90", pages="9")["ok"])
+        for op, marker in (("pdf.extract", "SECOND"), ("pdf.delete", "FIRST")):
+            result = self.job(op, [merged], pages="2")
+            self.assertTrue(result["ok"], result)
+            target = self.root / result["outputs"][0]["name"]
+            self.assertEqual(
+                subprocess.check_output(
+                    ["qpdf", "--show-npages", str(target)], env=self.env
+                ).strip(),
+                b"1",
+            )
+            if shutil.which("pdftotext"):
+                self.assertIn(
+                    marker,
+                    subprocess.check_output(
+                        ["pdftotext", str(target), "-"], env=self.env
+                    ).decode(),
+                )
+        self.assertEqual(merged.read_bytes(), original)
 
     @unittest.skipUnless(
         shutil.which("qpdf") and shutil.which("gs"), "Requires qpdf and Ghostscript"
@@ -433,7 +481,7 @@ class Contract(unittest.TestCase):
     @unittest.skipUnless(
         shutil.which("qpdf") and shutil.which("pdftoppm"), "Requires qpdf and Poppler"
     )
-    def test_pdf_render_fixed_150dpi(self):
+    def test_pdf_render_default_and_selected_dpi(self):
         src = self.root / "source.pdf"
         src.write_bytes(pdf_bytes("PAGE"))
         before = src.read_bytes()
@@ -442,10 +490,193 @@ class Contract(unittest.TestCase):
         folder = self.root / result["outputs"][0]["name"]
         pages = list(folder.glob("*.png"))
         self.assertEqual(len(pages), 1)
-        # 300 x 150 points at 150 DPI; fixed rendering preset, not arbitrary resolution.
+        # 300 x 150 points at 150 DPI; default rendering preset.
         self.assertEqual(struct.unpack(">II", pages[0].read_bytes()[16:24]), (625, 313))
         self.assertEqual(src.read_bytes(), before)
-        self.assertFalse(self.job("pdf.images", [src], format="png", dpi="300")["ok"])
+        for dpi, dimensions in [("72", (300, 150)), ("300", (1250, 625))]:
+            rendered = self.job("pdf.images", [src], format="png", dpi=dpi)
+            self.assertTrue(rendered["ok"], rendered)
+            image = next((self.root / rendered["outputs"][0]["name"]).glob("*.png"))
+            self.assertEqual(
+                struct.unpack(">II", image.read_bytes()[16:24]), dimensions
+            )
+        self.assertFalse(self.job("pdf.images", [src], format="png", dpi="600")["ok"])
+
+    def test_typed_fields_are_additive_and_validation_is_strict(self):
+        from pentad_tools.runner import validate
+
+        data = json.loads(
+            subprocess.check_output(
+                [sys.executable, "-m", "pentad_tools", "list"], env=self.env
+            )
+        )
+        items = {x["id"]: x for x in data["operations"]}
+        self.assertEqual(items["pdf.images"]["options"], {"format": ["png", "jpeg"]})
+        self.assertEqual(
+            [x["id"] for x in items["pdf.images"]["optionFields"]], ["format", "dpi"]
+        )
+        self.assertTrue(items["checksum"]["readOnly"])
+        self.assertTrue(items["image.frame"]["readOnly"])
+        self.assertTrue(items["ocr.languages"]["readOnly"])
+        self.assertFalse(items["image.crop"]["gui"])
+
+        def request(op, opts):
+            return validate(
+                dict(operation=op, inputs=["file:///fixture"], options=opts)
+            )["options"]
+
+        self.assertEqual(
+            request("image.resize", {"mode": "side", "size": "73"}),
+            {"mode": "side", "size": "73"},
+        )
+        self.assertEqual(
+            request(
+                "image.resize",
+                {"mode": "fit", "size": "1920", "width": "22", "height": "19"},
+            ),
+            {"mode": "fit", "width": "22", "height": "19"},
+        )
+        self.assertEqual(
+            request("image.ocr", {"language": "eng+ukr"}), {"language": "eng+ukr"}
+        )
+        self.assertEqual(
+            request("media.gif", {"width": "320", "fps": "24"}),
+            {"width": "320", "fps": "24"},
+        )
+        for op, opts in [
+            ("image.resize", {"mode": "fill", "width": "22"}),
+            ("image.resize", {"size": "0;--help"}),
+            ("image.resize", {"size": "32769"}),
+            ("image.ocr", {"language": "../eng"}),
+            ("pdf.images", {"dpi": 300}),
+            ("pdf.rotate", {"pages": "1;--replace-input"}),
+            ("pdf.extract", {"pages": ""}),
+            ("media.gif", {"fps": "100"}),
+            ("media.trim", {"start": "1e9"}),
+            ("checksum", {"expected": "not a checksum"}),
+        ]:
+            with self.subTest(op=op, opts=opts), self.assertRaises(ValueError):
+                request(op, opts)
+        src = self.root / "proof.bin"
+        src.write_bytes(b"abc")
+        for algorithm in ("md5", "sha1", "sha256"):
+            digest = hashlib.new(algorithm, b"abc").hexdigest()
+            self.assertTrue(
+                self.job("checksum", [src], algorithm=algorithm, expected=digest)[
+                    "match"
+                ]
+            )
+            self.assertFalse(
+                self.job(
+                    "checksum", [src], algorithm=algorithm, expected="0" * len(digest)
+                )["match"]
+            )
+        self.assertEqual(src.read_bytes(), b"abc")
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
+    def test_resize_custom_side_fit_fill_and_multiframe_refusal(self):
+        src = self.root / "photo.png"
+        src.write_bytes(png_bytes(120, 80))
+        original = src.read_bytes()
+        for opts, expected in [
+            ({"mode": "side", "size": "73"}, (73, 49)),
+            ({"mode": "fit", "width": "55", "height": "61"}, (55, 37)),
+            ({"mode": "fill", "width": "55", "height": "55"}, (55, 55)),
+        ]:
+            result = self.job("image.resize", [src], **opts)
+            self.assertTrue(result["ok"], result)
+            output = self.root / result["outputs"][0]["name"]
+            self.assertEqual(struct.unpack(">II", output.read_bytes()[16:24]), expected)
+        self.assertEqual(src.read_bytes(), original)
+        # Insert a valid APNG control chunk before IDAT; refusal must happen before invoking the coder.
+        kind = b"acTL"
+        payload = struct.pack(">II", 2, 0)
+        actl = (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload))
+        )
+        bad = self.root / "anim.png"
+        bad.write_bytes(original[:33] + actl + original[33:])
+        snapshot = set(self.root.iterdir())
+        r = self.job("image.resize", [bad], mode="fit", width="55", height="55")
+        self.assertFalse(r["ok"])
+        self.assertIn("animated PNG", r["reason"])
+        self.assertEqual(set(self.root.iterdir()), snapshot)
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "Requires FFmpeg and ffprobe",
+    )
+    def test_video_trim_fit_compress_and_gif_fps(self):
+        path = self.root / "small.mkv"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=96x64:r=10:d=1",
+                "-c:v",
+                "ffv1",
+                str(path),
+            ],
+            check=True,
+            timeout=10,
+        )
+        original = path.read_bytes()
+        for op, opts in [
+            ("media.video", {"quality": "small", "height": "480"}),
+            ("media.trim", {"start": "0", "end": "0.7"}),
+            ("media.fit", {"size": "8", "start": "0", "end": "0.8"}),
+            ("media.gif", {"width": "320", "fps": "24"}),
+        ]:
+            with self.subTest(op=op):
+                result = self.job(op, [path], **opts)
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(result["outputs"])
+                out = self.root / result["outputs"][0]["name"]
+                self.assertGreater(out.stat().st_size, 0)
+                if op == "media.fit":
+                    self.assertLess(out.stat().st_size, 8_000_000)
+                if op == "media.gif":
+                    self.assertTrue(out.read_bytes().startswith(b"GIF8"))
+        self.assertEqual(path.read_bytes(), original)
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
+    def test_frame_then_crop_uses_source_stamp_and_safe_geometry(self):
+        src = self.root / "frame.png"
+        original = png_bytes(120, 80)
+        src.write_bytes(original)
+        frame = self.job("image.frame", [src], preview=True)
+        self.assertTrue(frame["ok"], frame)
+        self.assertTrue(frame["imageFrame"])
+        self.assertEqual(frame["outputs"], [])
+        self.assertEqual((frame["width"], frame["height"]), (120, 80))
+        self.assertTrue(frame["preview"].startswith("data:image/jpeg;base64,"))
+        opts = dict(
+            x="5",
+            y="8",
+            cropWidth="40",
+            cropHeight="25",
+            sourceStamp=frame["sourceStamp"],
+        )
+        crop = self.job("image.crop", [src], **opts)
+        self.assertTrue(crop["ok"], crop)
+        output = self.root / crop["outputs"][0]["name"]
+        self.assertEqual(struct.unpack(">II", output.read_bytes()[16:24]), (40, 25))
+        self.assertEqual(src.read_bytes(), original)
+        self.assertFalse(self.job("image.crop", [src], **dict(opts, x="100"))["ok"])
+        src.write_bytes(png_bytes(80, 60))
+        snapshot = set(self.root.iterdir())
+        self.assertFalse(self.job("image.crop", [src], **opts)["ok"])
+        self.assertEqual(set(self.root.iterdir()), snapshot)
+        self.assertFalse(self.job("image.frame", [src], preview="true")["ok"])
 
 
 if __name__ == "__main__":

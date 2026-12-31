@@ -196,6 +196,54 @@ class Gui(unittest.TestCase):
             self.assertIn("qpdf", self.w.state.text())
             self.assertFalse(self.w.run.isEnabled())
 
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
+    def test_resize_typed_form_and_real_fit_result(self):
+        from test_standalone import png_bytes
+        import struct
+
+        src = self.root / "photos.png"
+        src.write_bytes(png_bytes(120, 80))
+        self.select("image.resize")
+        self.w.add_files([src])
+        fields = self.w.extra_widgets
+        self.assertTrue(fields["mode"].isVisible())
+        self.assertFalse(fields["width"].isVisible())
+        fields["mode"].setCurrentText("fit")
+        self.assertFalse(self.w.option.isVisible())
+        self.assertTrue(fields["width"].isVisible())
+        self.assertFalse(self.w.run.isEnabled())
+        fields["width"].setText("55")
+        fields["height"].setText("61")
+        self.assertTrue(self.w.run.isEnabled())
+        result = self.click_run()
+        self.assertTrue(result["ok"], result)
+        image = self.root / result["outputs"][0]["name"]
+        self.assertEqual(struct.unpack(">II", image.read_bytes()[16:24]), (55, 37))
+        fields["mode"].setCurrentText("side")
+        self.assertTrue(self.w.option.isVisible())
+        self.assertFalse(fields["width"].isVisible())
+        self.w.option.setEditText("73")
+        self.assertTrue(self.w.run.isEnabled())
+        self.w.option.setEditText("0")
+        self.assertFalse(self.w.run.isEnabled())
+
+    @unittest.skipUnless(shutil.which("qpdf"), "Requires qpdf")
+    def test_required_page_field_and_current_dependency_availability(self):
+        from test_standalone import pdf_bytes
+
+        src = self.root / "first.pdf"
+        src.write_bytes(pdf_bytes("PAGE"))
+        self.w.add_files([src])
+        self.select("pdf.extract")
+        field = self.w.extra_widgets["pages"]
+        self.assertFalse(self.w.run.isEnabled())
+        field.setText("1")
+        self.assertTrue(self.w.run.isEnabled())
+        result = self.click_run()
+        self.assertTrue(result["ok"], result)
+        field.setText("x;--help")
+        self.assertFalse(self.w.run.isEnabled())
+
 
 if __name__ == "__main__":
     unittest.main()

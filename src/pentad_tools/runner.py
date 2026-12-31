@@ -10,7 +10,7 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pentad_tools.catalog import TOOLS
+from pentad_tools.catalog import TOOLS, validate_options
 from pentad_tools.engine import pentad_file_tool as engine
 
 
@@ -26,16 +26,7 @@ def validate(data):
         raise ValueError(
             f"{spec.label}: select {spec.minimum}–{spec.maximum} local files"
         )
-    options = data.get("options", {})
-    if not isinstance(options, dict) or set(options) - (
-        {spec.option} if spec.option else set()
-    ):
-        raise ValueError("Unsupported options for " + spec.label)
-    if spec.option:
-        value = options.get(spec.option, spec.choices[0])
-        if value not in spec.choices:
-            raise ValueError("Unsupported value for " + spec.option)
-        options = {spec.option: value}
+    options = validate_options(spec, data.get("options", {}))
     return {"operation": op, "inputs": inputs, "options": options}
 
 

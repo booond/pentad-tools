@@ -1,9 +1,40 @@
 """Local operation registry; shared by the GUI, CLI and capability discovery."""
 
 from dataclasses import dataclass
+import re
+from functools import cached_property
 from shutil import which
 
 PROTOCOL = 1
+
+
+@dataclass(frozen=True)
+class Field:
+    id: str
+    kind: str = "choice"
+    choices: tuple[str, ...] = ()
+    default: str | bool = ""
+    required: bool = False
+    label: str = ""
+    when: tuple[str, ...] = ()
+
+    def active(self, values):
+        return not self.when or values.get(self.when[0]) in self.when[1:]
+
+    def describe(self):
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "choices": self.choices,
+            "default": self.default,
+            "required": self.required,
+            "label": self.label or self.id.capitalize(),
+            **(
+                {"when": {"field": self.when[0], "values": self.when[1:]}}
+                if self.when
+                else {}
+            ),
+        }
 
 
 @dataclass(frozen=True)
@@ -17,6 +48,27 @@ class Tool:
     option: str = ""
     choices: tuple[str, ...] = ()
     read_only: bool = False
+    extra: tuple[Field, ...] = ()
+    primary_kind: str = "choice"
+    gui: bool = True
+
+    @cached_property
+    def fields(self):
+        first = (
+            (
+                Field(
+                    self.option,
+                    self.primary_kind,
+                    self.choices,
+                    self.choices[0],
+                    True,
+                    when=("mode", "side") if self.id == "image.resize" else (),
+                ),
+            )
+            if self.option
+            else ()
+        )
+        return first + self.extra
 
     def missing(self):
         return [cmd for cmd in self.requires if which(cmd) is None]
@@ -44,7 +96,59 @@ TOOLS = {
             IMAGES,
             ("magick",),
             option="size",
-            choices=("1280", "1920", "2560", "3840", "50%"),
+            choices=("1280", "1920", "2560", "3840", "50%", "640"),
+            primary_kind="size",
+            extra=(
+                Field(
+                    "mode",
+                    choices=("side", "fit", "fill"),
+                    default="side",
+                    label="Resize mode",
+                ),
+                Field(
+                    "width",
+                    "pixels",
+                    required=True,
+                    label="Width (px)",
+                    when=("mode", "fit", "fill"),
+                ),
+                Field(
+                    "height",
+                    "pixels",
+                    required=True,
+                    label="Height (px)",
+                    when=("mode", "fit", "fill"),
+                ),
+            ),
+        ),
+        # The crop editor first obtains a current source stamp and oriented geometry.
+        # These are host/client actions; the basic desktop file form does not pretend
+        # to provide a crop canvas. Discover them for richer clients instead.
+        Tool(
+            "image.frame",
+            "Read image framing metadata",
+            IMAGES,
+            ("magick",),
+            maximum=1,
+            read_only=True,
+            extra=(Field("preview", "boolean", default=False),),
+            gui=False,
+        ),
+        Tool(
+            "image.crop",
+            "Crop image",
+            IMAGES,
+            ("magick",),
+            maximum=1,
+            gui=False,
+            extra=(
+                Field("x", "coordinate", required=True),
+                Field("y", "coordinate", required=True),
+                Field("cropWidth", "extent", required=True),
+                Field("cropHeight", "extent", required=True),
+                Field("sourceStamp", "stamp", required=True),
+                Field("outputSize", "pixels"),
+            ),
         ),
         Tool(
             "image.rotate",
@@ -71,6 +175,17 @@ TOOLS = {
             ("tesseract",),
             maximum=20,
             read_only=True,
+            extra=(Field("language", "language", label="OCR languages (optional)"),),
+        ),
+        Tool(
+            "ocr.languages",
+            "List installed OCR languages",
+            (),
+            ("tesseract",),
+            minimum=0,
+            maximum=0,
+            read_only=True,
+            gui=False,
         ),
         Tool(
             "image.barcode",
@@ -81,6 +196,22 @@ TOOLS = {
             read_only=True,
         ),
         Tool("pdf.merge", "Merge PDFs", ("pdf",), ("qpdf",), minimum=2),
+        Tool(
+            "pdf.extract",
+            "Extract PDF pages",
+            ("pdf",),
+            ("qpdf",),
+            maximum=1,
+            extra=(Field("pages", "pages", required=True, label="Pages"),),
+        ),
+        Tool(
+            "pdf.delete",
+            "Remove PDF pages (copy)",
+            ("pdf",),
+            ("qpdf",),
+            maximum=1,
+            extra=(Field("pages", "pages", required=True, label="Pages to remove"),),
+        ),
         Tool("pdf.text", "PDF to text", ("pdf",), ("qpdf", "pdftotext"), maximum=1),
         Tool(
             "pdf.compress",
@@ -101,20 +232,29 @@ TOOLS = {
         ),
         Tool(
             "pdf.rotate",
-            "Rotate PDF (all pages)",
+            "Rotate PDF",
             ("pdf",),
             ("qpdf",),
             option="angle",
             choices=("90", "180", "270"),
+            extra=(Field("pages", "pages", label="Pages (blank = all)"),),
         ),
         Tool(
             "pdf.images",
-            "Render PDF (150 dpi)",
+            "Render PDF",
             ("pdf",),
             ("qpdf", "pdftoppm"),
             maximum=1,
             option="format",
             choices=("png", "jpeg"),
+            extra=(
+                Field(
+                    "dpi",
+                    choices=("72", "150", "300"),
+                    default="150",
+                    label="Resolution (dpi)",
+                ),
+            ),
         ),
         Tool(
             "media.gif",
@@ -124,6 +264,55 @@ TOOLS = {
             maximum=10,
             option="width",
             choices=("480", "320", "640", "800"),
+            extra=(
+                Field(
+                    "fps",
+                    choices=("10", "15", "24"),
+                    default="15",
+                    label="Frames per second",
+                ),
+            ),
+        ),
+        Tool(
+            "media.video",
+            "Compress video",
+            VIDEO,
+            ("ffmpeg",),
+            maximum=20,
+            option="quality",
+            choices=("balanced", "small", "high"),
+            extra=(
+                Field(
+                    "height",
+                    choices=("keep", "1080", "720", "480"),
+                    default="keep",
+                    label="Height (px)",
+                ),
+            ),
+        ),
+        Tool(
+            "media.trim",
+            "Trim media",
+            AUDIO,
+            ("ffmpeg", "ffprobe"),
+            maximum=1,
+            extra=(
+                Field("start", "time", label="Start (optional)"),
+                Field("end", "time", label="End (optional)"),
+            ),
+        ),
+        Tool(
+            "media.fit",
+            "Fit video to file size",
+            VIDEO,
+            ("ffmpeg", "ffprobe"),
+            maximum=10,
+            option="size",
+            choices=("10", "8", "25", "50"),
+            extra=(
+                Field("start", "time", label="Start (optional)"),
+                Field("end", "time", label="End (optional)"),
+            ),
         ),
         Tool(
             "media.audio",
@@ -139,8 +328,88 @@ TOOLS = {
             "File checksum",
             (),
             option="algorithm",
-            choices=("sha256", "sha512", "blake2b"),
+            choices=("sha256", "sha512", "blake2b", "sha1", "md5"),
             read_only=True,
+            extra=(Field("expected", "hash", label="Expected checksum (optional)"),),
         ),
     )
 }
+
+
+# Validate before dispatch without inspecting file contents or launching a backend.
+# The engine still owns file-dependent page, dimension and language validation.
+def validate_options(spec, values):
+    fields = {field.id: field for field in spec.fields}
+    if not isinstance(values, dict) or set(values) - set(fields):
+        raise ValueError("Unsupported options for " + spec.label)
+    merged = {field.id: field.default for field in fields.values()}
+    merged.update(values)
+    result = {}
+    for key, field in fields.items():
+        value = merged[key]
+        if field.kind == "boolean":
+            if type(value) is not bool:
+                raise ValueError("Invalid value for " + key)
+            result[key] = value
+            continue
+        if not isinstance(value, str):
+            raise ValueError("Invalid value for " + key)
+        if not value:
+            if (
+                field.required or (field.default and field.kind == "choice")
+            ) and field.active(merged):
+                raise ValueError("Enter " + (field.label or key).lower())
+            continue
+        if len(value) > (1000 if field.kind == "pages" else 200) or "\x00" in value:
+            raise ValueError("Invalid value for " + key)
+        if field.kind == "choice":
+            ok = value in field.choices
+        elif field.kind in ("pixels", "size"):
+            ok = (field.kind == "size" and value == "50%") or bool(
+                re.fullmatch(r"[0-9]{1,5}", value) and 1 <= int(value) <= 32768
+            )
+        elif field.kind in ("coordinate", "extent"):
+            ok = bool(
+                re.fullmatch(r"[0-9]{1,7}", value)
+                and (0 if field.kind == "coordinate" else 1) <= int(value) <= 1_000_000
+            )
+        elif field.kind == "stamp":
+            ok = bool(re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+:-?[0-9]+:-?[0-9]+", value))
+        elif field.kind == "pages":
+            parts = re.sub(r"\s+", "", value.lower()).split(",")
+            value = ",".join(parts)
+            ok = bool(
+                parts
+                and all(
+                    re.fullmatch(
+                        r"(?:[0-9]{1,9}|z|end|last)(?:-(?:[0-9]{1,9}|z|end|last)?)?|-([0-9]{1,9}|z|end|last)",
+                        part,
+                    )
+                    for part in parts
+                )
+            )
+        elif field.kind == "language":
+            ok = bool(re.fullmatch(r"[A-Za-z_]+(?:\+[A-Za-z_]+)*", value))
+        elif field.kind == "time":
+            ok = bool(
+                re.fullmatch(
+                    r"(?:(?:[0-9]{1,8}):){0,2}[0-9]{1,8}(?:\.[0-9]{1,6})?", value
+                )
+            )
+        elif field.kind == "hash":
+            value = re.sub(r"\s+", "", value).lower()
+            length = {
+                "sha256": 64,
+                "sha512": 128,
+                "blake2b": 128,
+                "sha1": 40,
+                "md5": 32,
+            }[merged["algorithm"]]
+            ok = len(value) == length and bool(re.fullmatch(r"[0-9a-f]+", value))
+        else:
+            ok = False
+        if not ok:
+            raise ValueError("Unsupported value for " + key)
+        if field.active(merged):
+            result[key] = value
+    return result

@@ -9,10 +9,12 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QLineEdit,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
@@ -20,7 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from .catalog import TOOLS
+from .catalog import TOOLS, validate_options
 from .cli import runner_argv
 
 
@@ -81,11 +83,18 @@ class Window(QMainWindow):
         self.tool = QComboBox()
         self.tool.setAccessibleName("Tool")
         for spec in TOOLS.values():
-            self.tool.addItem(spec.label, spec.id)
+            if spec.gui:
+                self.tool.addItem(spec.label, spec.id)
         self.tool.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         head.addWidget(self.tool, 1)
         self.option = QComboBox()
         head.addWidget(self.option)
+        self.extra_panel = QWidget()
+        self.extra_form = QFormLayout(self.extra_panel)
+        self.extra_form.setContentsMargins(0, 0, 0, 0)
+        self.extra_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.extra_widgets = {}
+        layout.addWidget(self.extra_panel)
         files = QHBoxLayout()
         layout.addLayout(files)
         self.count = QLabel("Inputs")
@@ -134,7 +143,7 @@ class Window(QMainWindow):
         QShortcut(QKeySequence.StandardKey.Open, self, activated=self.pick)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start)
         QShortcut(QKeySequence("Delete"), self.inputs, activated=self.remove_files)
-        self.option.currentIndexChanged.connect(self.refresh)
+        self.option.currentTextChanged.connect(self.refresh)
         QShortcut(
             QKeySequence("Alt+Up"), self.inputs, activated=lambda: self.move_current(-1)
         )
@@ -155,18 +164,84 @@ class Window(QMainWindow):
         blocked = self.option.blockSignals(True)
         try:
             self.option.clear()
+            self.option.setEditable(spec.primary_kind == "size")
             self.option.addItems(spec.choices)
+            if self.option.isEditable():
+                self.option.lineEdit().setMaxLength(5)
         finally:
             self.option.blockSignals(blocked)
-        self.option.setVisible(bool(spec.option))
         self.option.setAccessibleName(spec.option or "Options")
         self.option.setToolTip(spec.option.capitalize())
+        while self.extra_form.rowCount():
+            self.extra_form.removeRow(0)
+        self.extra_widgets = {}
+        for field in spec.extra:
+            if field.kind == "choice":
+                widget = QComboBox()
+                widget.addItems(field.choices)
+                widget.setCurrentText(field.default)
+                widget.currentTextChanged.connect(self.refresh)
+            else:
+                widget = QLineEdit(field.default)
+                widget.setMaxLength(1000 if field.kind == "pages" else 200)
+                widget.setPlaceholderText(
+                    {
+                        "pixels": "Pixels",
+                        "pages": "1-3, 5, 8-",
+                        "time": "0:00",
+                        "language": "eng+ukr",
+                        "hash": "Hexadecimal",
+                    }.get(field.kind, "")
+                )
+                widget.textChanged.connect(self.refresh)
+            label = field.label or field.id.capitalize()
+            widget.setAccessibleName(label)
+            self.extra_form.addRow(label, widget)
+            self.extra_widgets[field.id] = widget
+        self.extra_panel.setVisible(bool(spec.extra))
         self.refresh()
+
+    def option_values(self):
+        spec = self.spec()
+        options = {spec.option: self.option.currentText()} if spec.option else {}
+        options.update(
+            {
+                name: (
+                    widget.currentText()
+                    if isinstance(widget, QComboBox)
+                    else widget.text()
+                )
+                for name, widget in self.extra_widgets.items()
+            }
+        )
+        return options
+
+    def option_problem(self, values=None):
+        spec = self.spec()
+        values = self.option_values() if values is None else values
+        try:
+            validate_options(spec, values)
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    def update_option_visibility(self, values=None):
+        spec = self.spec()
+        values = self.option_values() if values is None else values
+        fields = spec.fields
+        self.option.setVisible(bool(spec.option and fields[0].active(values)))
+        for field in spec.extra:
+            self.extra_form.setRowVisible(
+                self.extra_widgets[field.id], field.active(values)
+            )
 
     def refresh(self, *_):
         spec = self.spec()
+        values = self.option_values()
+        self.update_option_visibility(values)
         count = self.inputs.count()
         missing = spec.missing()
+        problem = self.option_problem(values)
         self.count.setText(f"Files · {count}" if count else "Files")
         if missing:
             hint = "Requires " + ", ".join(missing) + " for this tool."
@@ -176,6 +251,8 @@ class Window(QMainWindow):
             hint = f"Add at least {spec.minimum} files. Drag to set their order."
         elif count > spec.maximum:
             hint = f"This tool accepts at most {spec.maximum} files."
+        elif problem:
+            hint = problem
         else:
             hint = (
                 "Reads files without modifying them."
@@ -186,15 +263,17 @@ class Window(QMainWindow):
         self.results = []
         self.result.hide()
         self.openDir.hide()
-        self.update_buttons(missing)
+        self.update_buttons(missing, problem)
 
-    def update_buttons(self, missing=None):
+    def update_buttons(self, missing=None, problem=None):
         spec = self.spec()
         ready = self.job is None and spec.minimum <= self.inputs.count() <= spec.maximum
         # A refresh already checked the same tool. Selection/busy updates still
         # check live availability when a valid job could actually start.
         self.run.setEnabled(
-            ready and not (spec.missing() if missing is None else missing)
+            ready
+            and not (self.option_problem() if problem is None else problem)
+            and not (spec.missing() if missing is None else missing)
         )
         self.remove.setEnabled(self.job is None and bool(self.inputs.selectedItems()))
 
@@ -259,7 +338,7 @@ class Window(QMainWindow):
         self.refresh()
 
     def set_busy(self, busy):
-        for widget in (self.tool, self.option, self.add, self.inputs):
+        for widget in (self.tool, self.option, self.extra_panel, self.add, self.inputs):
             widget.setEnabled(not busy)
         self.cancel.setVisible(busy)
         self.cancel.setEnabled(busy)
@@ -278,9 +357,7 @@ class Window(QMainWindow):
             {
                 "operation": spec.id,
                 "inputs": uris,
-                "options": (
-                    {spec.option: self.option.currentText()} if spec.option else {}
-                ),
+                "options": validate_options(spec, self.option_values()),
             },
             ensure_ascii=True,
         ).encode()
@@ -298,9 +375,11 @@ class Window(QMainWindow):
         proc.started.connect(ready)
         proc.finished.connect(lambda code, status: self.complete(proc))
         proc.errorOccurred.connect(
-            lambda error: self.complete(proc, "Could not start the file tool.")
-            if error == QProcess.ProcessError.FailedToStart
-            else None
+            lambda error: (
+                self.complete(proc, "Could not start the file tool.")
+                if error == QProcess.ProcessError.FailedToStart
+                else None
+            )
         )
         self.set_busy(True)
         cmd = runner_argv()
