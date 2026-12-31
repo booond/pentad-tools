@@ -76,6 +76,9 @@ class Window(QMainWindow):
         layout = QVBoxLayout(self.page)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(10)
+        qr_button = QPushButton("Create &QR code…")
+        qr_button.clicked.connect(self.create_qr)
+        layout.addWidget(qr_button, 0, Qt.AlignmentFlag.AlignRight)
         head = QHBoxLayout()
         layout.addLayout(head)
         self.tool = QComboBox()
@@ -146,6 +149,15 @@ class Window(QMainWindow):
         self.inputs.model().rowsMoved.connect(self.refresh)
         self.choose()
         self.add_files(paths)
+
+    def create_qr(self):
+        from .qr_dialog import QrDialog
+
+        dialog = QrDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def spec(self):
         return TOOLS[self.tool.currentData()]

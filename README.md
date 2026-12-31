@@ -27,6 +27,10 @@ Select a tool, drop files or choose **Add files**, set an option and press **Run
 
 `pentad-tools list` reports tools, options, selection limits and missing executables. Missing optional backends leave the rest of the app available. Availability is an executable probe, **not** a codec guarantee.
 
+## Create QR codes
+
+Use **Create QR code…** for styled SVG and PNG codes (including PNG 2×), or invoke the local versioned QR endpoint from another app. See [QR creation and protocol](docs/QR.md).
+
 ## Shell / standalone migration
 
 The code for file operations was extracted unmodified from [maxxxbond/pentad at d919cbb](https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/tools). See [provenance](docs/PROVENANCE.md). The regular Qt window and command line share the same operation catalog and launch the same isolated runner. The existing sidebar view imports `qs.features.sidebar` and shell services; copying it would not make a standalone program. Our Qt Widgets host needs only Qt Essentials. No Pentad configuration is consulted by the nine public operations.

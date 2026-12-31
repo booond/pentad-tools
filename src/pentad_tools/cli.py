@@ -19,6 +19,16 @@ def runner_argv():
     ]
 
 
+def qr_argv():
+    return [
+        sys.executable,
+        "-I",
+        str(Path(__file__).with_name("engine") / "pentad_qr.py"),
+        "--protocol",
+        "1",
+    ]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="pentad-tools", description="Local file tools for Linux"
@@ -32,12 +42,18 @@ def main(argv=None):
     )
     job = sub.add_parser("run", help="Read one file.run payload from stdin")
     job.add_argument("--protocol", type=int, required=True)
+    qr = sub.add_parser("qr", help="Render or save a local QR code from stdin")
+    qr.add_argument("--protocol", type=int, required=True)
     args = parser.parse_args(argv)
     if args.command == "list":
+        from .qr_catalog import theme_catalog
+
         print(
             json.dumps(
                 {
                     "protocol": PROTOCOL,
+                    "qrProtocol": 1,
+                    "qrThemes": theme_catalog(),
                     "operations": [
                         {
                             "id": x.id,
@@ -54,6 +70,12 @@ def main(argv=None):
             )
         )
         return 0
+    if args.command == "qr":
+        # The CLI is already an isolated one-shot process. Avoid another Python
+        # startup; the renderer imports its own package-local core directly.
+        from .engine.pentad_qr import main as qr_main
+
+        return qr_main(["--protocol", str(args.protocol)])
     if args.command == "run":
         cmd = runner_argv()
         cmd[-1] = str(args.protocol)
