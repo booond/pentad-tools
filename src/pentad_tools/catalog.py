@@ -115,6 +115,7 @@ COMPRESSIBLE_IMAGES = ("png", "jpg", "jpeg", "webp", "avif", "heic", "jxl")
 BARCODE_IMAGES = IMAGES + ("tif",)
 VIDEO = ("mp4", "m4v", "mkv", "webm", "mov", "avi", "ogv")
 AUDIO = VIDEO + ("wav", "flac", "mp3", "ogg", "m4a", "opus")
+SPEECH_LANGUAGES = ("auto", "en", "uk", "de", "fr", "es", "it", "pl", "pt", "nl", "cs", "ja", "zh", "ko", "tr", "sv")
 # Compound suffixes first. Executable availability is not a codec guarantee.
 ARCHIVE_BACKENDS = (
     ("tar.gz", ("gzip",)), ("tgz", ("gzip",)),
@@ -355,6 +356,35 @@ TOOLS = {
             ),
         ),
         Tool(
+            "media.vertical", "Vertical video (9:16)", VIDEO,
+            ("ffmpeg", "ffprobe"), maximum=10, option="fit", choices=("crop", "blur"),
+            extra=(
+                Field("marks", choices=("on", "off"), default="on", label="Caption"),
+                Field("title", "caption", label="Caption text (optional)", when=("marks", "on")),
+                Field("start", "time", label="Start (optional)"),
+                Field("end", "time", label="End (optional)"),
+            ),
+        ),
+        Tool(
+            "media.subtitles", "Create subtitles (local)", AUDIO,
+            ("ffmpeg", "ffprobe", "whisper-ctranslate2"), maximum=5,
+            extra=(
+                Field("language", choices=SPEECH_LANGUAGES, default="auto"),
+                Field("format", choices=("srt", "vtt"), default="srt"),
+                Field("words", choices=("5", "7", "12"), default="7", label="Words per cue"),
+                Field("burn", choices=("no", "yes"), default="no", label="Burn into video"),
+            ),
+        ),
+        Tool(
+            "media.silence", "Trim silence (local)", AUDIO,
+            ("ffmpeg", "ffprobe", "whisper-ctranslate2", "auto-editor"), maximum=1,
+            extra=(
+                Field("language", choices=SPEECH_LANGUAGES, default="auto"),
+                Field("padding", choices=("small", "normal", "loose"), default="normal", label="Around words"),
+                Field("subtitles", choices=("no", "yes"), default="no"),
+            ),
+        ),
+        Tool(
             "media.fit",
             "Fit video to file size",
             VIDEO,
@@ -509,6 +539,8 @@ def validate_options(spec, values):
                     r"(?:(?:[0-9]{1,8}):){0,2}[0-9]{1,8}(?:\.[0-9]{1,6})?", value
                 )
             )
+        elif field.kind == "caption":
+            ok = not any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value)
         elif field.kind == "hash":
             value = re.sub(r"\s+", "", value).lower()
             length = {

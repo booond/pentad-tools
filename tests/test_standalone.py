@@ -526,8 +526,8 @@ time.sleep(30)
             "pdf.images",
         }
         self.assertTrue(added <= set(TOOLS))
-        self.assertEqual(len(TOOLS), 29)
-        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 26)
+        self.assertEqual(len(TOOLS), 32)
+        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 29)
         for op, spec in TOOLS.items():
             with self.subTest(op=op):
                 _, engine_min, engine_max = OPERATIONS.get(op, (None, 0, 0))

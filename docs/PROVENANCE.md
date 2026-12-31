@@ -34,3 +34,9 @@ Reuse the isolated runner launch from [Tools #1](https://github.com/maxxxbond/pe
 ## PDF password operations
 
 The existing local qpdf operation was exposed with explicit sensitive fields, a separate random owner password, private argument and output modes, version preflight, error redaction and a local-only GUI confirmation. The qpdf [CLI documentation](https://qpdf.readthedocs.io/en/stable/cli.html#encryption) describes the 11.7+ unambiguous flag syntax and AES-256; the [qpdf encryption implementation](https://github.com/qpdf/qpdf/blob/main/libqpdf/QPDF_encryption.cc) applies the 127-byte password bound. No cryptographic algorithm or third-party source is copied into Pentad.
+
+
+## Portable video and local speech (2026-12-31)
+
+Synchronize the speech operation from [Pentad `cd15008`](https://github.com/maxxxbond/pentad/tree/cd15008ec52ec58d0e1e8dfabb99ace8bf6fe921/tools) (GPL-3.0-only), retaining subtitle and padded-word silence-edit contracts. The standalone video owner no longer tries to import the unshipped Shell branding module; a portable literal caption is passed through a private text file to FFmpeg. Host branding remains a future adapter, not an implicit config read.
+Whisper CLI [local cache option](https://github.com/Softcatala/whisper-ctranslate2/blob/main/src/whisper_ctranslate2/commandline.py), [auto-editor CLI](https://github.com/WyattBlue/auto-editor), and [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html) are used as installed optional programs, not bundled dependencies. The verified offline CLI contract and native editor fixture do not imply a live model accuracy result.

@@ -303,6 +303,10 @@ class Window(QMainWindow):
             hint = "Extracts into a new folder; links and unsafe paths are rejected. Originals are kept."
         elif spec.id == "archive.create":
             hint = "Packs selected files into a new archive; originals are kept."
+        elif spec.id == "media.vertical":
+            hint = "Exports a 9:16 copy with optional plain caption; originals are kept."
+        elif spec.id in ("media.subtitles", "media.silence"):
+            hint = "Local processing requires the small Whisper model already cached; no download."
         else:
             hint = (
                 "Reads files without modifying them."

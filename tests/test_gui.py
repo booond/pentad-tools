@@ -151,6 +151,30 @@ class Gui(unittest.TestCase):
             folder=self.root/result["outputs"][0]["name"]
             self.assertEqual((folder/source.name).read_bytes(),b"fixture")
 
+    def test_media_forms_caption_visibility_and_offline_model_hint(self):
+        from unittest.mock import patch
+        source=self.root/"synthetic.mp4"
+        source.write_bytes(b"fixture")
+        with patch("pentad_tools.catalog.which", return_value="/fixture/backend"):
+            self.select("media.vertical")
+            self.w.add_files([source])
+            field=self.w.extra_widgets["title"]
+            self.assertTrue(field.isVisible())
+            field.setText("Київ 100%")
+            self.assertTrue(self.w.run.isEnabled())
+            self.w.extra_widgets["marks"].setCurrentText("off")
+            self.assertFalse(field.isVisible())
+            self.assertTrue(self.w.run.isEnabled())
+            self.select("media.subtitles")
+            self.assertTrue(self.w.run.isEnabled())
+            self.assertIn("already cached",self.w.state.text())
+            self.select("media.silence")
+            self.assertTrue(self.w.run.isEnabled())
+        with patch("pentad_tools.catalog.which", side_effect=lambda c: None if c=="whisper-ctranslate2" else "/fixture/"+c):
+            self.w.refresh()
+            self.assertFalse(self.w.run.isEnabled())
+            self.assertIn("whisper-ctranslate2",self.w.state.text())
+
     @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
     def test_gui_creates_real_webp_and_preserves_input(self):
         from test_standalone import png_bytes

@@ -310,7 +310,7 @@ def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None, max_out
 
 
 def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=None, max_output=None,
-        stdout_sink=None, max_stdout_bytes=None):
+        stdout_sink=None, max_stdout_bytes=None, env=None):
     """Run a CLI in its own process group; return (code, stdout, stderr). With `on_line`, every
     line the CLI writes to stdout is also passed to it while the CLI runs.
 
@@ -328,7 +328,7 @@ def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=N
     try:
         process = subprocess.Popen(argv, cwd=cwd, start_new_session=True,
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **extra)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, **extra)
     except FileNotFoundError:
         raise ToolError(f'{name} is not installed', reason='unavailable') from None
     if scope is not None:
