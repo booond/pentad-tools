@@ -1,6 +1,5 @@
 """Shell-neutral launch and discovery. Import Qt only for a GUI user."""
 
-import argparse
 import os
 import sys
 from . import __version__
@@ -22,7 +21,14 @@ def runner_argv(protocol=None):
     ]
 
 
+def qr_argv():
+    return [sys.executable, "-I", os.path.join(os.path.dirname(__file__), "engine", "pentad_qr.py"),
+            "--protocol", "1"]
+
+
 def main(argv=None):
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="pentad-tools", description="Local file tools for Linux"
     )
@@ -35,31 +41,19 @@ def main(argv=None):
     )
     job = sub.add_parser("run", help="Read one file.run payload from stdin")
     job.add_argument("--protocol", type=int, required=True)
+    qr = sub.add_parser("qr", help="Render or save a local QR code from stdin")
+    qr.add_argument("--protocol", type=int, required=True)
     args = parser.parse_args(argv)
     if args.command == "list":
         import json
-        from .catalog import PROTOCOL, TOOLS
+        from .catalog import discovery
 
-        print(
-            json.dumps(
-                {
-                    "protocol": PROTOCOL,
-                    "operations": [
-                        {
-                            "id": x.id,
-                            "label": x.label,
-                            "minimum": x.minimum,
-                            "maximum": x.maximum,
-                            "requires": x.requires,
-                            "missing": x.missing(),
-                            "options": ({x.option: x.choices} if x.option else {}),
-                        }
-                        for x in TOOLS.values()
-                    ],
-                }
-            )
-        )
+        print(json.dumps(discovery()))
         return 0
+    if args.command == "qr":
+        from .engine.pentad_qr import main as qr_main
+
+        return qr_main(["--protocol", str(args.protocol)])
     if args.command == "run":
         cmd = runner_argv(args.protocol)
         os.execv(cmd[0], cmd)

@@ -4,8 +4,8 @@ Pentad Tools is extracted from maxxxbond/pentad, authored by Maksym
 Bondarenko (maxxxbond) and Pentad contributors; individual authorship
 is recorded in the upstream Git history. Source baseline:
 https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0
-The six existing file-operation engine modules were extracted verbatim;
-see docs/PROVENANCE.md for source paths, SHA-256 digests and later backports. The CLI,
+The six original file-operation engine modules were extracted verbatim;
+see docs/PROVENANCE.md for source paths, SHA-256 digests and later backports and synchronization. The CLI,
 Qt host, packaging and tests added for this extraction are GPL-3.0-only,
 as is the inherited Pentad engine. See LICENSE. Pentad marks remain
 subject to the original TRADEMARK.md.
@@ -36,3 +36,8 @@ without vendored Qt/PySide, codecs, FFmpeg, ImageMagick, Poppler,
 Tesseract or qpdf. Optional independently installed dependencies carry
 their own respective notices and licenses. No extra rights to those
 works or to third-party marks are granted by the project license.
+
+QR renderer and original theme presets: derived from the Pentad V4 draft
+at https://github.com/maxxxbond/pentad/pull/190 (commit f00620934d8d60056ff694023a37548a99cca784),
+GPL-3.0-only. The canonical renderer and protocol client now live here; no
+third-party theme images or code are bundled. See docs/QR.md.

@@ -8,7 +8,7 @@ import unittest
 try:
     from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLineEdit
     from pentad_tools.gui import Window
 except ImportError:
     Window = None
@@ -77,6 +77,114 @@ class Gui(unittest.TestCase):
         self.assertFalse(self.w.run.isEnabled())
         self.assertEqual(self.w.inputs.count(), 0)
 
+    @unittest.skipUnless(shutil.which("qpdf"), "Requires qpdf")
+    def test_pdf_password_masked_cleared_after_dispatch_and_failure(self):
+        from test_standalone import pdf_bytes
+        initial=pdf_bytes("PDF fixture")
+        src=self.root / "source.pdf"
+        src.write_bytes(initial)
+        self.select("pdf.lock")
+        self.w.add_files([src])
+        field=self.w.extra_widgets["password"]
+        self.assertEqual(field.echoMode(),QLineEdit.EchoMode.Password)
+        self.assertFalse(self.w.run.isEnabled())
+        password="  -synthetic Київ💙  "
+        field.setText(password)
+        self.assertFalse(self.w.run.isEnabled())
+        confirm = self.w.password_confirmation
+        self.assertEqual(confirm.echoMode(), QLineEdit.EchoMode.Password)
+        confirm.setText("mismatch")
+        self.assertFalse(self.w.run.isEnabled())
+        self.assertIsNone(self.w.job)
+        confirm.setText(password)
+        self.assertTrue(self.w.run.isEnabled())
+        result=self.click_run()
+        self.assertTrue(result["ok"],result)
+        self.assertEqual(field.text(),"")
+        self.assertEqual(confirm.text(),"")
+        self.assertNotIn(password,self.w.state.text())
+        locked=self.root / result["outputs"][0]["name"]
+        self.w.inputs.clear()
+        self.select("pdf.unlock")
+        self.w.add_files([locked])
+        field=self.w.extra_widgets["password"]
+        field.setText("wrong-fixture")
+        result=self.click_run()
+        self.assertFalse(result["ok"])
+        self.assertEqual(field.text(),"")
+        self.assertNotIn("wrong-fixture",self.w.state.text())
+        field.setText(password)
+        result=self.click_run()
+        self.assertTrue(result["ok"],result)
+        self.assertEqual(field.text(),"")
+        self.assertEqual(src.read_bytes(),initial)
+
+    def test_archive_zip_form_without_native_backend_and_optional_secret(self):
+        from unittest.mock import patch
+        source=self.root/"selected.txt"
+        source.write_bytes(b"fixture")
+        with patch("pentad_tools.catalog.which", return_value=None):
+            self.select("archive.create")
+            self.w.add_files([source])
+            self.assertTrue(self.w.run.isEnabled())
+            self.w.option.setCurrentText("7z")
+            self.assertFalse(self.w.run.isEnabled())
+            self.assertIn("7z",self.w.state.text())
+            self.w.option.setCurrentText("tar.zst")
+            self.assertFalse(self.w.run.isEnabled())
+            self.w.option.setCurrentText("zip")
+            self.assertTrue(self.w.run.isEnabled())
+            result=self.click_run()
+            self.assertTrue(result["ok"],result)
+            packed=self.root/result["outputs"][0]["name"]
+            self.w.inputs.clear()
+            self.select("archive.extract")
+            self.w.add_files([packed])
+            field=self.w.extra_widgets["password"]
+            self.assertEqual(field.echoMode(),QLineEdit.EchoMode.Password)
+            self.assertTrue(self.w.run.isEnabled())
+            field.setText("optional fixture")
+            result=self.click_run()
+            self.assertTrue(result["ok"],result)
+            self.assertEqual(field.text(),"")
+            self.assertNotIn("optional fixture",self.w.state.text())
+            folder=self.root/result["outputs"][0]["name"]
+            self.assertEqual((folder/source.name).read_bytes(),b"fixture")
+
+    def test_combined_main_window_qr_entry_is_accessible(self):
+        from unittest.mock import patch
+        self.w.resize(335, 320)
+        QTest.qWait(20)
+        self.assertTrue(self.w.qr_button.isVisible())
+        self.assertEqual(self.w.qr_button.accessibleName(), "Create QR code")
+        with patch("pentad_tools.qr_dialog.QrDialog.exec", return_value=0) as opened:
+            QTest.mouseClick(self.w.qr_button, Qt.MouseButton.LeftButton)
+            opened.assert_called_once()
+
+    def test_media_forms_caption_visibility_and_offline_model_hint(self):
+        from unittest.mock import patch
+        source=self.root/"synthetic.mp4"
+        source.write_bytes(b"fixture")
+        with patch("pentad_tools.catalog.which", return_value="/fixture/backend"):
+            self.select("media.vertical")
+            self.w.add_files([source])
+            field=self.w.extra_widgets["title"]
+            self.assertTrue(field.isVisible())
+            field.setText("Київ 100%")
+            self.assertTrue(self.w.run.isEnabled())
+            self.w.extra_widgets["marks"].setCurrentText("off")
+            self.assertFalse(field.isVisible())
+            self.assertTrue(self.w.run.isEnabled())
+            self.select("media.subtitles")
+            self.assertTrue(self.w.run.isEnabled())
+            self.assertIn("already cached",self.w.state.text())
+            self.select("media.silence")
+            self.assertTrue(self.w.run.isEnabled())
+        with patch("pentad_tools.catalog.which", side_effect=lambda c: None if c=="whisper-ctranslate2" else "/fixture/"+c):
+            self.w.refresh()
+            self.assertFalse(self.w.run.isEnabled())
+            self.assertIn("whisper-ctranslate2",self.w.state.text())
+
     @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
     def test_gui_creates_real_webp_and_preserves_input(self):
         from test_standalone import png_bytes
@@ -138,6 +246,54 @@ class Gui(unittest.TestCase):
             self.assertFalse((self.root / "test.jpg").exists())
             self.assertFalse(any(self.root.glob(".pentad-tool-*")))
 
+    @unittest.skipUnless(
+        shutil.which("qrencode") and shutil.which("zbarimg"),
+        "Requires native QR encoder/reader",
+    )
+    def test_barcode_gui_is_read_only_and_returns_text(self):
+        import subprocess
+
+        src = self.root / "QR приклад.png"
+        payload = "https://example.com/qr-style"
+        subprocess.run(
+            ["qrencode", "-o", str(src), "-s", "8"], input=payload.encode(), check=True
+        )
+        before = src.read_bytes()
+        self.select("image.barcode")
+        self.w.add_files([src])
+        self.assertIn("Reads files", self.w.state.text())
+        self.assertFalse(self.w.option.isVisible())
+        self.assertIsNone(self.w.job)
+        result = self.click_run()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.w.result.toPlainText(), payload)
+        self.assertFalse(self.w.openDir.isVisible())
+        self.assertEqual(src.read_bytes(), before)
+        self.assertEqual(list(self.root.iterdir()), [src])
+
+    def test_catalog_refresh_probes_dependencies_once_and_live(self):
+        from unittest.mock import patch
+
+        src = self.root / "fixture.pdf"
+        src.write_bytes(b"fixture")
+        self.w.add_files([src])
+        with patch(
+            "pentad_tools.catalog.which", side_effect=lambda name: "/fixture/" + name
+        ) as probes:
+            self.select("pdf.compress")
+            self.assertEqual(
+                probes.call_count, 2
+            )  # one qpdf and one gs; option repopulation is silent
+            self.assertEqual(self.w.option.currentText(), "ebook")
+            self.assertTrue(self.w.run.isEnabled())
+            probes.reset_mock()
+            self.w.refresh()
+            self.assertEqual(probes.call_count, 2)
+        with patch("pentad_tools.catalog.which", return_value=None):
+            self.w.refresh()
+            self.assertFalse(self.w.run.isEnabled())
+            self.assertIn("qpdf", self.w.state.text())
+
     def test_missing_dependency_and_mixed_state(self):
         from unittest.mock import patch
 
@@ -147,6 +303,54 @@ class Gui(unittest.TestCase):
             self.w.refresh()
             self.assertIn("qpdf", self.w.state.text())
             self.assertFalse(self.w.run.isEnabled())
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
+    def test_resize_typed_form_and_real_fit_result(self):
+        from test_standalone import png_bytes
+        import struct
+
+        src = self.root / "photos.png"
+        src.write_bytes(png_bytes(120, 80))
+        self.select("image.resize")
+        self.w.add_files([src])
+        fields = self.w.extra_widgets
+        self.assertTrue(fields["mode"].isVisible())
+        self.assertFalse(fields["width"].isVisible())
+        fields["mode"].setCurrentText("fit")
+        self.assertFalse(self.w.option.isVisible())
+        self.assertTrue(fields["width"].isVisible())
+        self.assertFalse(self.w.run.isEnabled())
+        fields["width"].setText("55")
+        fields["height"].setText("61")
+        self.assertTrue(self.w.run.isEnabled())
+        result = self.click_run()
+        self.assertTrue(result["ok"], result)
+        image = self.root / result["outputs"][0]["name"]
+        self.assertEqual(struct.unpack(">II", image.read_bytes()[16:24]), (55, 37))
+        fields["mode"].setCurrentText("side")
+        self.assertTrue(self.w.option.isVisible())
+        self.assertFalse(fields["width"].isVisible())
+        self.w.option.setEditText("73")
+        self.assertTrue(self.w.run.isEnabled())
+        self.w.option.setEditText("0")
+        self.assertFalse(self.w.run.isEnabled())
+
+    @unittest.skipUnless(shutil.which("qpdf"), "Requires qpdf")
+    def test_required_page_field_and_current_dependency_availability(self):
+        from test_standalone import pdf_bytes
+
+        src = self.root / "first.pdf"
+        src.write_bytes(pdf_bytes("PAGE"))
+        self.w.add_files([src])
+        self.select("pdf.extract")
+        field = self.w.extra_widgets["pages"]
+        self.assertFalse(self.w.run.isEnabled())
+        field.setText("1")
+        self.assertTrue(self.w.run.isEnabled())
+        result = self.click_run()
+        self.assertTrue(result["ok"], result)
+        field.setText("x;--help")
+        self.assertFalse(self.w.run.isEnabled())
 
 
 if __name__ == "__main__":

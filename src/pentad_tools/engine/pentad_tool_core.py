@@ -16,13 +16,13 @@ import selectors
 import shutil
 import signal
 import stat
+import sys
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
-from urllib.request import url2pathname
+from urllib.parse import quote, unquote, urlsplit
 
 
 MAX_INPUTS = 100
@@ -230,12 +230,14 @@ def _die_with_parent():
         pass
 
 
-def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None):
+def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None, max_output=None,
+                       stdout_sink=None, max_stdout_bytes=None):
     """Read progress while draining both pipes. A stalled write or a descendant holding a
     pipe open after its parent exits must count against the same deadline as the CLI."""
     deadline = time.monotonic() + timeout
     out, err = bytearray(), bytearray()
     start = 0
+    stdout_size = 0
 
     def remaining():
         check_cancelled()
@@ -283,16 +285,23 @@ def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None):
                 else:
                     data = os.read(key.fd, 65536)
                     if data:
-                        if pipe is process.stderr:
-                            err.extend(data)
-                        else:
-                            offset = len(out)
-                            out.extend(data)
+                        if pipe is process.stdout and stdout_sink is not None:
+                            stdout_size += len(data)
+                            if stdout_size > max_stdout_bytes:
+                                raise ToolError('Local helper output is too large', reason='invalid-input')
+                            stdout_sink.write(data)
+                            continue
+                        target = err if pipe is process.stderr else out
+                        if max_output is not None and len(target) + len(data) > max_output:
+                            raise ToolError('Local helper output is too large', reason='invalid-input')
+                        offset = len(target)
+                        target.extend(data)
+                        if pipe is process.stdout and on_line is not None:
                             while (end := out.find(b'\n', offset)) != -1:
                                 notify(out[start:end])
                                 start = offset = end + 1
                         continue
-                    if pipe is process.stdout and start < len(out):
+                    if pipe is process.stdout and on_line is not None and start < len(out):
                         notify(out[start:])
                 pipes.unregister(pipe)
                 pipe.close()
@@ -300,7 +309,8 @@ def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None):
     return bytes(out), bytes(err)
 
 
-def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=None):
+def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=None, max_output=None,
+        stdout_sink=None, max_stdout_bytes=None, env=None):
     """Run a CLI in its own process group; return (code, stdout, stderr). With `on_line`, every
     line the CLI writes to stdout is also passed to it while the CLI runs.
 
@@ -308,6 +318,8 @@ def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=N
     scope raises Cancelled instead of returning. preexec_fn is not safe with threads, so in
     threaded mode the child does not get PR_SET_PDEATHSIG; the worker kills tracked groups on
     cancel and shutdown instead."""
+    if stdout_sink is not None and (on_line is not None or max_stdout_bytes is None or max_output is None or max_stdout_bytes < 0):
+        raise ValueError('Streaming output requires separate stdout/stderr limits and no line callback')
     name = argv[0]
     scope = current_scope()
     if scope is not None:
@@ -316,16 +328,16 @@ def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=N
     try:
         process = subprocess.Popen(argv, cwd=cwd, start_new_session=True,
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **extra)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, **extra)
     except FileNotFoundError:
         raise ToolError(f'{name} is not installed', reason='unavailable') from None
     if scope is not None:
         scope.attach(process)
     try:
-        if on_line is None and cancel_fd is None:
+        if on_line is None and cancel_fd is None and max_output is None and stdout_sink is None:
             out, err = process.communicate(stdin, timeout=timeout)
         else:
-            out, err = _communicate_lines(process, stdin, timeout, on_line or (lambda line: None), cancel_fd)
+            out, err = _communicate_lines(process, stdin, timeout, on_line, cancel_fd, max_output, stdout_sink, max_stdout_bytes)
     except subprocess.TimeoutExpired:
         _kill(process)
         raise ToolError(f'{name} took longer than {timeout} s and was stopped', reason='timeout') from None
@@ -351,7 +363,20 @@ def file_path(uri):
     parsed = urlsplit(uri)
     if parsed.scheme != 'file' or parsed.netloc not in ('', 'localhost') or not parsed.path.startswith('/') or parsed.query or parsed.fragment:
         raise ToolError('Only local files are supported')
-    path = url2pathname(parsed.path)
+    # For ordinary validated UTF-8 POSIX paths, percent decoding is all
+    # that remains; no need to import the HTTP/TLS/proxy stack. Keep the
+    # platform stdlib conversion for unusual encodings, authority-like
+    # leading slashes and non-POSIX paths to retain its existing semantics.
+    path = None
+    if (os.name == 'posix' and sys.getfilesystemencoding().lower() == 'utf-8'
+            and not parsed.path.startswith('//')):
+        try:
+            path = unquote(parsed.path, encoding='utf-8', errors='strict')
+        except UnicodeError:
+            pass
+    if path is None:
+        from urllib.request import url2pathname
+        path = url2pathname(parsed.path)
     if '\0' in path:
         raise ToolError('Invalid file URI')
     return Path(path)
