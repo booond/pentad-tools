@@ -115,6 +115,29 @@ class Contract(unittest.TestCase):
         self.assertEqual(data["protocol"], 1)
         self.assertSetEqual(set(TOOLS), {s["id"] for s in data["operations"]})
 
+    def test_cli_exec_preserves_protocol_and_isolated_runner(self):
+        import unittest.mock as mock
+        from pentad_tools.cli import main
+
+        expected = runner_argv()
+        self.assertIn("-I", expected)
+        with mock.patch("pentad_tools.cli.os.execv") as launch:
+            # A real successful execv never returns; the stand-in stops here.
+            launch.side_effect = SystemExit(0)
+            with self.assertRaises(SystemExit):
+                main(["run", "--protocol", "2"])
+        command = expected[:-1] + ["2"]
+        launch.assert_called_once_with(command[0], command)
+        path = self.root / "test.bin"
+        path.write_bytes(b"abc")
+        request = json.dumps({"operation":"checksum", "inputs":[path.as_uri()]}).encode()
+        for protocol in ("1", "2"):
+            cmd = [sys.executable, "-m", "pentad_tools", "run", "--protocol", protocol]
+            proc = subprocess.run(cmd, input=request, cwd=self.root, env=self.env, capture_output=True, timeout=30)
+            self.assertEqual(proc.stderr,b"")
+            self.assertEqual(json.loads(proc.stdout),self.run_raw(request,protocol))
+            self.assertEqual(proc.returncode,0 if protocol == "1" else 1)
+
     def test_exact_unicode_paths_and_checksum(self):
         src = self.root / "зразок #1%.bin"
         src.write_bytes(b"abc")
@@ -148,6 +171,32 @@ class Contract(unittest.TestCase):
             self.assertEqual(struct.unpack(">II", out.read_bytes()[16:24]), size)
         self.assertEqual(src.read_bytes(), initial)
         self.assertFalse(any(self.root.glob(".pentad-tool-*")))
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
+    def test_resize_refuses_apng_without_publishing_a_single_frame(self):
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        width, height = 4, 3
+        first = zlib.compress((b"\0" + b"\x21\x64\x90" * width) * height)
+        second = zlib.compress((b"\0" + b"\xff\x10\x21" * width) * height)
+
+        def frame_control(index):
+            return chunk(b"fcTL", struct.pack(">IIIIIHHBB", index, width, height, 0, 0, 1, 10, 0, 0))
+
+        data = (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"acTL", struct.pack(">II", 2, 0)) + frame_control(0)
+                + chunk(b"IDAT", first) + frame_control(1)
+                + chunk(b"fdAT", struct.pack(">I", 2) + second) + chunk(b"IEND", b""))
+        src = self.root / "animated.png"
+        src.write_bytes(data)
+        result = self.job("image.resize", [src], size="50%")
+        self.assertFalse(result["ok"])
+        self.assertIn("animated PNG", result["reason"])
+        self.assertEqual(src.read_bytes(), data)
+        self.assertEqual(list(self.root.glob("animated-*.png")), [])
+        self.assertEqual(list(self.root.glob(".pentad-tool-*")), [])
 
     @unittest.skipUnless(
         shutil.which("tesseract") and shutil.which("magick"),
