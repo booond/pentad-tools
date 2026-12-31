@@ -5,7 +5,7 @@ Bondarenko (maxxxbond) and Pentad contributors; individual authorship
 is recorded in the upstream Git history. Source baseline:
 https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0
 The six original file-operation engine modules were extracted verbatim;
-see docs/PROVENANCE.md for source paths, SHA-256 digests and later synchronization. The CLI,
+see docs/PROVENANCE.md for source paths, SHA-256 digests and later backports and synchronization. The CLI,
 Qt host, packaging and tests added for this extraction are GPL-3.0-only,
 as is the inherited Pentad engine. See LICENSE. Pentad marks remain
 subject to the original TRADEMARK.md.

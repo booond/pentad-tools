@@ -243,6 +243,32 @@ assert 'PySide6' not in sys.modules
         self.assertEqual(src.read_bytes(), initial)
         self.assertFalse(any(self.root.glob(".pentad-tool-*")))
 
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
+    def test_resize_refuses_apng_without_publishing_a_single_frame(self):
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        width, height = 4, 3
+        first = zlib.compress((b"\0" + b"\x21\x64\x90" * width) * height)
+        second = zlib.compress((b"\0" + b"\xff\x10\x21" * width) * height)
+
+        def frame_control(index):
+            return chunk(b"fcTL", struct.pack(">IIIIIHHBB", index, width, height, 0, 0, 1, 10, 0, 0))
+
+        data = (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"acTL", struct.pack(">II", 2, 0)) + frame_control(0)
+                + chunk(b"IDAT", first) + frame_control(1)
+                + chunk(b"fdAT", struct.pack(">I", 2) + second) + chunk(b"IEND", b""))
+        src = self.root / "animated.png"
+        src.write_bytes(data)
+        result = self.job("image.resize", [src], size="50%")
+        self.assertFalse(result["ok"])
+        self.assertIn("animated PNG", result["reason"])
+        self.assertEqual(src.read_bytes(), data)
+        self.assertEqual(list(self.root.glob("animated-*.png")), [])
+        self.assertEqual(list(self.root.glob(".pentad-tool-*")), [])
+
     @unittest.skipUnless(
         shutil.which("tesseract") and shutil.which("magick"),
         "Requires installed OCR and image fixture producer",
