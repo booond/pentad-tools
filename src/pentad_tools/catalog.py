@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 from functools import cached_property
 from shutil import which
+from . import __version__
 
 PROTOCOL = 1
 
@@ -70,8 +71,10 @@ class Tool:
         )
         return first + self.extra
 
-    def missing(self):
-        return [cmd for cmd in self.requires if which(cmd) is None]
+    def missing(self, availability=None):
+        if availability is None:
+            return [cmd for cmd in self.requires if which(cmd) is None]
+        return [cmd for cmd in self.requires if not availability[cmd]]
 
 
 IMAGES = ("png", "jpg", "jpeg", "webp", "avif", "heic", "bmp", "tiff", "ppm", "gif")
@@ -335,6 +338,37 @@ TOOLS = {
         ),
     )
 }
+
+
+def discovery():
+    """Probe each backend once per catalog response, not once per operation.
+
+    Never save availability across calls: installs or PATH changes are seen
+    on the next discovery. The package version lets clients namespace their
+    cache without launching a second interpreter just for --version.
+    """
+    required = dict.fromkeys(cmd for tool in TOOLS.values() for cmd in tool.requires)
+    availability = {cmd: which(cmd) is not None for cmd in required}
+    return {
+        "protocol": PROTOCOL,
+        "version": __version__,
+        "operations": [
+            {
+                "id": tool.id,
+                "label": tool.label,
+                "minimum": tool.minimum,
+                "maximum": tool.maximum,
+                "requires": tool.requires,
+                "missing": tool.missing(availability),
+                "options": ({tool.option: tool.choices} if tool.option else {}),
+                "optionFields": [field.describe() for field in tool.fields],
+                "readOnly": tool.read_only,
+                "gui": tool.gui,
+                "extensions": tool.extensions,
+            }
+            for tool in TOOLS.values()
+        ],
+    }
 
 
 # Validate before dispatch without inspecting file contents or launching a backend.

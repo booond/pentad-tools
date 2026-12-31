@@ -30,7 +30,7 @@ Select a tool, drop files or choose **Add files**, set an option and press **Run
 
 Typed options include custom resize/fit/fill, OCR language, selected PDF pages and resolution, GIF frame rate, expected checksum, video compression, trim and target size. Extract/delete pages always create a new PDF. The simple GUI offers 22 actions; image framing metadata, crop and OCR language discovery are CLI/client operations until a crop canvas is available.
 
-`pentad-tools list` reports tools, options, selection limits and missing executables. Missing optional backends leave the rest of the app available. Availability is an executable probe, **not** a codec guarantee.
+`pentad-tools list` reports the package version, tools, options, selection limits and missing executables, probing each distinct executable once per response. Missing optional backends leave the rest of the app available. Availability is an executable probe, **not** a codec guarantee.
 
 ## Shell / standalone migration
 

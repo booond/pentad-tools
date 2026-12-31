@@ -26,3 +26,7 @@ No parallel resize/crop implementation is introduced. These files are synchroniz
 ## Shared barcode decoder (2026-12-31)
 
 The new local barcode module builds on the QR parser concept in GPL-3.0-only [Pentad Capture `cd81654`](https://github.com/maxxxbond/pentad-capture/blob/cd81654f2913078cfd8ca7fa932484b1de0887f3/src/pentad_capture/qr.py), but preserves original bytes/CR, supports both QR and other types, bounds subprocess streams, and verifies ZBar Base64 metadata against raw output when required. `pentad_tool_image.py` delegates its previous raw scanner to this owner; `pentad_tool_core.py` adds optional output bounds to the existing supervised child runner. No new required dependency or unrelated engine changes.
+
+## Local CLI discovery and launch (2026-12-31)
+
+Reuse the isolated runner launch from [Tools #1](https://github.com/maxxxbond/pentad-tools/pull/1); the engine continues running with Python `-I`. For already validated ordinary UTF-8 POSIX URL paths, the standard-library percent decoder avoids importing the HTTP/TLS/proxy machinery; unusual encodings and platform-specific paths retain the standard-library URL-to-path conversion. No third-party code or dependency is added.

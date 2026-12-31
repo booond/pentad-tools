@@ -16,13 +16,13 @@ import selectors
 import shutil
 import signal
 import stat
+import sys
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
-from urllib.request import url2pathname
+from urllib.parse import quote, unquote, urlsplit
 
 
 MAX_INPUTS = 100
@@ -352,7 +352,20 @@ def file_path(uri):
     parsed = urlsplit(uri)
     if parsed.scheme != 'file' or parsed.netloc not in ('', 'localhost') or not parsed.path.startswith('/') or parsed.query or parsed.fragment:
         raise ToolError('Only local files are supported')
-    path = url2pathname(parsed.path)
+    # For ordinary validated UTF-8 POSIX paths, percent decoding is all
+    # that remains; no need to import the HTTP/TLS/proxy stack. Keep the
+    # platform stdlib conversion for unusual encodings, authority-like
+    # leading slashes and non-POSIX paths to retain its existing semantics.
+    path = None
+    if (os.name == 'posix' and sys.getfilesystemencoding().lower() == 'utf-8'
+            and not parsed.path.startswith('//')):
+        try:
+            path = unquote(parsed.path, encoding='utf-8', errors='strict')
+        except UnicodeError:
+            pass
+    if path is None:
+        from urllib.request import url2pathname
+        path = url2pathname(parsed.path)
     if '\0' in path:
         raise ToolError('Invalid file URI')
     return Path(path)

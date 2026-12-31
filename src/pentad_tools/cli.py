@@ -1,25 +1,29 @@
 """Shell-neutral launch and discovery. Import Qt only for a GUI user."""
 
-import argparse
-import json
 import os
 import sys
-from pathlib import Path
-from .catalog import PROTOCOL, TOOLS
 from . import __version__
 
 
-def runner_argv():
+def runner_argv(protocol=None):
+    # The explicit CLI protocol is validated by the isolated runner. Defer the
+    # registry import to discovery or callers asking for the default version.
+    if protocol is None:
+        from .catalog import PROTOCOL
+
+        protocol = PROTOCOL
     return [
         sys.executable,
         "-I",
-        str(Path(__file__).with_name("runner.py")),
+        os.path.join(os.path.dirname(__file__), "runner.py"),
         "--protocol",
-        str(PROTOCOL),
+        str(protocol),
     ]
 
 
 def main(argv=None):
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="pentad-tools", description="Local file tools for Linux"
     )
@@ -34,33 +38,13 @@ def main(argv=None):
     job.add_argument("--protocol", type=int, required=True)
     args = parser.parse_args(argv)
     if args.command == "list":
-        print(
-            json.dumps(
-                {
-                    "protocol": PROTOCOL,
-                    "operations": [
-                        {
-                            "id": x.id,
-                            "label": x.label,
-                            "minimum": x.minimum,
-                            "maximum": x.maximum,
-                            "requires": x.requires,
-                            "missing": x.missing(),
-                            "options": ({x.option: x.choices} if x.option else {}),
-                            "optionFields": [field.describe() for field in x.fields],
-                            "readOnly": x.read_only,
-                            "gui": x.gui,
-                            "extensions": x.extensions,
-                        }
-                        for x in TOOLS.values()
-                    ],
-                }
-            )
-        )
+        import json
+        from .catalog import discovery
+
+        print(json.dumps(discovery()))
         return 0
     if args.command == "run":
-        cmd = runner_argv()
-        cmd[-1] = str(args.protocol)
+        cmd = runner_argv(args.protocol)
         os.execv(cmd[0], cmd)
     try:
         from .gui import launch

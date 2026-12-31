@@ -114,6 +114,98 @@ class Contract(unittest.TestCase):
         data = json.loads(cp.stdout)
         self.assertEqual(data["protocol"], 1)
         self.assertSetEqual(set(TOOLS), {s["id"] for s in data["operations"]})
+        version = subprocess.run([sys.executable, "-m", "pentad_tools", "--version"],
+                                 capture_output=True, check=True, env=self.env)
+        self.assertEqual(data["version"], version.stdout.decode().strip())
+        self.assertEqual(cp.stderr, b"")
+
+    def test_discovery_probes_each_distinct_backend_once_and_refreshes(self):
+        from unittest.mock import patch
+        from pentad_tools.catalog import discovery
+
+        required = {cmd for spec in TOOLS.values() for cmd in spec.requires}
+        with patch("pentad_tools.catalog.which", side_effect=lambda cmd: None if cmd == "magick" else "/fixture/" + cmd) as probe:
+            first = discovery()
+            self.assertEqual(probe.call_count, len(required))
+            self.assertSetEqual({call.args[0] for call in probe.call_args_list}, required)
+        with patch("pentad_tools.catalog.which", side_effect=lambda cmd: "/fixture/" + cmd) as probe:
+            second = discovery()
+            self.assertEqual(probe.call_count, len(required))
+        for before, after in zip(first["operations"], second["operations"]):
+            self.assertEqual(before["missing"], ["magick"] if "magick" in before["requires"] else [])
+            self.assertEqual(after["missing"], [])
+            self.assertEqual({k:v for k,v in before.items() if k != "missing"},
+                             {k:v for k,v in after.items() if k != "missing"})
+
+    def test_cli_exec_preserves_protocol_and_isolated_runner(self):
+        from unittest.mock import patch
+        from pentad_tools.cli import main
+
+        expected = runner_argv()
+        self.assertIn("-I", expected)
+        with patch("pentad_tools.cli.os.execv") as launch:
+            launch.side_effect = SystemExit(0)
+            with self.assertRaises(SystemExit):
+                main(["run", "--protocol", "2"])
+        command = expected[:-1] + ["2"]
+        launch.assert_called_once_with(command[0], command)
+        # Fresh launcher process: no registry or Qt imported just to exec
+        # an explicit protocol or print the package version.
+        code = """import sys
+from unittest.mock import patch
+from pentad_tools.cli import main
+with patch('pentad_tools.cli.os.execv', side_effect=SystemExit(0)):
+    try:
+        main(['run', '--protocol', '1'])
+    except SystemExit:
+        pass
+assert 'pentad_tools.catalog' not in sys.modules
+assert 'PySide6' not in sys.modules
+"""
+        subprocess.run([sys.executable, "-c", code], cwd=self.root, env=self.env,
+                       capture_output=True, check=True, timeout=30)
+        path = self.root / "test.bin"
+        path.write_bytes(b"abc")
+        request = json.dumps({"operation": "checksum", "inputs": [path.as_uri()]}).encode()
+        for protocol in ("1", "2"):
+            cp = subprocess.run([sys.executable, "-m", "pentad_tools", "run", "--protocol", protocol],
+                                input=request, cwd=self.root, env=self.env, capture_output=True, timeout=30)
+            self.assertEqual(cp.stderr, b"")
+            self.assertEqual(json.loads(cp.stdout), self.run_raw(request, protocol))
+            self.assertEqual(cp.returncode, 0 if protocol == "1" else 1)
+
+    def test_local_uri_fast_path_matches_platform_and_does_not_import_network_stack(self):
+        from urllib.request import url2pathname
+        from urllib.parse import urlsplit
+        from pentad_tools.engine import pentad_file_tool as engine
+
+        # The engine's file_path already validates scheme/authority/query/fragment;
+        # ordinary local POSIX paths have identical percent-decoding semantics.
+        for value in ("/tmp/hello%20world", "/tmp/%D0%9A%D0%B8%D1%97%D0%B2%3F%23%25+",
+                      "/tmp/a%2Fb", "/tmp/%FF", "//tmp/example"):
+            uri = "file://" + value
+            with self.subTest(uri=uri):
+                try:
+                    expected = Path(url2pathname(urlsplit(uri).path))
+                except (ValueError, OSError) as error:
+                    with self.assertRaises(type(error)):
+                        engine.file_path(uri)
+                else:
+                    self.assertEqual(engine.file_path(uri), expected)
+        for uri in ("https://example.test/a", "file://remote.invalid/tmp/a", "file:///tmp/a?x=1",
+                    "file:///tmp/a#fragment", "file:///tmp/%00"):
+            with self.subTest(uri=uri), self.assertRaises(engine.ToolError):
+                engine.file_path(uri)
+        source = self.root / "Unicode Київ + %?#.bin"
+        source.write_bytes(b"abc")
+        self.assertTrue(self.job("checksum", [source])["ok"])
+        self.assertEqual(engine.file_path("file://localhost" + source.as_uri()[7:]), source)
+        code = ("import sys; from pentad_tools.engine import pentad_file_tool as engine; "
+                "assert engine.file_path('file:///tmp/a%20b').name == 'a b'; "
+                "assert 'urllib.request' not in sys.modules; assert 'ssl' not in sys.modules")
+        if os.name == "posix" and sys.getfilesystemencoding().lower() == "utf-8":
+            subprocess.run([sys.executable, "-c", code], cwd=self.root, env=self.env,
+                           capture_output=True, check=True, timeout=30)
 
     def test_exact_unicode_paths_and_checksum(self):
         src = self.root / "зразок #1%.bin"
