@@ -1,9 +1,9 @@
 # QR creation and shared renderer
 
 Pentad Tools owns the styled QR renderer and editable preset data. Both the
-standalone Qt editor and future Shell integration use the same local Python
+standalone Qt editor and Shell client use the same local Python
 renderer, not independently maintained rendering algorithms. In the regular
-Tools window choose **Create QR code…**. Enter text or a URL, select Classic,
+Tools window choose **QR…** (Create QR code). Enter text or a URL, select Classic,
 Glacier, Berry or Amber, and optionally expand Customize style for colors,
 module shape, outer frame and finder eyes. Save PNG, PNG 2× or SVG via the
 native file dialog. The preview only follows the current input revision; styles

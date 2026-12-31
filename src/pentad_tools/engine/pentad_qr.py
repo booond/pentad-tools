@@ -15,13 +15,10 @@ import tempfile
 import zlib
 from pathlib import Path
 
-if __package__:
-    from .pentad_tool_core import Cancelled, ToolError, _cancel, run
-else:
-    _HERE = os.path.dirname(os.path.abspath(__file__))
-    if _HERE not in sys.path:
-        sys.path.append(_HERE)
-    from pentad_tool_core import Cancelled, ToolError, _cancel, run
+if not __package__:
+    # qr_argv launches this absolute installed file in isolated mode.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from pentad_tools.engine.pentad_tool_core import Cancelled, ToolError, _cancel, run
 
 MAX_BYTES = 4096
 MAX_REQUEST = 65536
@@ -49,7 +46,7 @@ def encode_matrix(text, runner=run):
     if not isinstance(text, str) or not text.strip() or '\0' in text or len(text.encode('utf-8')) > MAX_BYTES:
         raise ValueError('input')
     _, output, _ = runner(['qrencode', '-t', 'ASCII', '-m', '0', '-s', '1', '-o', '-'], None, 4,
-                         stdin=text.encode('utf-8'))
+                         stdin=text.encode('utf-8'), max_output=MAX_MODULES * (2 * MAX_MODULES + 2))
     if len(output) > MAX_MODULES * (2 * MAX_MODULES + 2):
         raise ValueError('matrix')
     lines = output.decode('ascii').splitlines()

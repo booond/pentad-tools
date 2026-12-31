@@ -3,8 +3,11 @@
 import json
 import math
 import re
+import os
+import stat
+from pathlib import Path
 
-from pentad_tool_core import ToolError, _savings, choice, each, parse_time, reporter, reports_progress, run, split_name
+from .pentad_tool_core import ToolError, _savings, choice, each, parse_time, reporter, reports_progress, run, split_name
 
 
 FFMPEG = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-abort_on', 'empty_output']
@@ -16,17 +19,23 @@ AUDIO_FORMATS = {
     'wav': ('.wav', ['-c:a', 'pcm_s16le']),
 }
 CRF = {'high': '20', 'balanced': '24', 'small': '29'}
+# Standalone files are actual media, not playlists, image sequences or
+# network URLs. Force the same local-only demuxer boundary for new jobs.
+LOCAL_MEDIA = ['-protocol_whitelist', 'file', '-format_whitelist',
+               'mov,matroska,webm,avi,ogg,mp3,flac,wav,aac,asf,mpegts,mpeg,flv']
 
 
-def _duration(job, name, *, required=False):
+def _duration(job, name, *, required=False, local=False):
     """Only the progress display and optional seek validation may skip a failed probe."""
     try:
-        _, out, _ = run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', name], job.work, 30)
+        _, out, _ = run(['ffprobe', '-v', 'error', *(LOCAL_MEDIA if local else []), '-show_entries', 'format=duration', '-of', 'csv=p=0', name], job.work, 30, max_output=64 * 1024)
         length = float(out.strip())
         if math.isfinite(length) and length > 0:
             return length
-    except ToolError:
+    except ToolError as error:
         if required:
+            if local and error.reason not in ('unavailable', 'timeout'):
+                raise ToolError('Could not read the length of local media') from None
             raise
     except ValueError:
         pass
@@ -35,11 +44,11 @@ def _duration(job, name, *, required=False):
     return 0.0
 
 
-def _ffmpeg(job, argv, timeout=3600, source=None):
+def _ffmpeg(job, argv, timeout=3600, source=None, *, local=False):
     """Run ffmpeg. With `source` (the input's name) and someone listening, report how much of its
     length is encoded."""
     extra, on_line = [], None
-    seconds = _duration(job, source) if source and reports_progress() else 0.0
+    seconds = _duration(job, source, local=local) if source and reports_progress() else 0.0
     if seconds > 0:
         extra = ['-progress', 'pipe:1', '-nostats']
         report = reporter()
@@ -49,7 +58,7 @@ def _ffmpeg(job, argv, timeout=3600, source=None):
             if key == 'out_time_us' and value.lstrip('-').isdigit():
                 report(int(value) / 1e6 / seconds)
     try:
-        run([*FFMPEG, *extra, *argv], job.work, timeout, on_line=on_line)
+        run([*FFMPEG, *extra, *argv], job.work, timeout, on_line=on_line, max_output=16 * 1024 ** 2 if on_line else 512 * 1024)
     except ToolError as error:
         if 'matches no streams' in error.detail:
             raise ToolError('This file has no audio track' if '0:a' in ' '.join(argv) else 'No usable stream found') from None
@@ -82,11 +91,16 @@ def media_gif(job, options):
 # The whole picture in the middle of a 9:16 frame, over a blurred, darkened copy of itself that
 # fills the frame: nothing of the game is cut off. A wide picture spans the width; one taller than
 # 9:16 (a phone recording) spans the height instead of losing its top and bottom.
+# Blurred background has low spatial frequency. Blur at quarter resolution
+# and upscale once; the sharp foreground stays full-resolution.
+CENTER_CROP = "crop='max(2,trunc(min(iw\\,ih*9/16)/2)*2)':'max(2,trunc(min(ih\\,iw*16/9)/2)*2)'"
 VERTICAL_BLUR = ("split[back][front];"
-                 "[back]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-                 "boxblur=luma_radius=40:luma_power=2:chroma_radius=20:chroma_power=2,eq=brightness=-0.06[blurred];"
-                 "[front]scale='if(gt(a\\,9/16)\\,1080\\,-2)':'if(gt(a\\,9/16)\\,-2\\,1920)':flags=lanczos[picture];"
+                 f"[back]{CENTER_CROP},scale=270:480:flags=bilinear,"
+                 "boxblur=luma_radius=10:luma_power=2:chroma_radius=5:chroma_power=2,"
+                 "scale=1080:1920:flags=bilinear,eq=brightness=-0.06[blurred];"
+                 "[front]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[picture];"
                  "[blurred][picture]overlay=(W-w)/2:(H-h)/2,setsar=1")
+VERTICAL_CROP = CENTER_CROP + ",scale=1080:1920:flags=lanczos,setsar=1"
 
 
 def _picture_size(job, name):
@@ -98,43 +112,6 @@ def _picture_size(job, name):
         return int(width), int(height)
     except ValueError:
         raise ToolError('No usable stream found') from None
-
-
-def _marks(options):
-    """The layout to draw, or None: `marks` "on" takes the person's own (interface.json videoMarks), "off"
-    none. A job from before marks could be moved carries `brand` (or nothing): its old look, the
-    caption alone for "off"."""
-    import pentad_clip_brand as mark
-    chosen = choice(options, 'marks', ('on', 'off', ''), '')
-    if chosen == 'off':
-        return None
-    if chosen == 'on':
-        return mark.load_marks()
-    return mark.from_brand(choice(options, 'brand', ('hallmark', 'edge', 'off'), 'off'))
-
-
-def _brand(job, path, name, options, fit):
-    """The marks over the vertical frame (tools/pentad_clip_brand.py) as a PNG in the work folder, or
-    None when nothing is to be drawn, without pycairo, or when it cannot be drawn."""
-    marks = _marks(options)
-    if not marks:
-        return None
-    import pentad_clip_brand as mark
-    game = str(options.get('game') or '')
-    if not game and path.parent.parent.name and path.parent.name != 'Clips' and path.parent.parent.name == 'Clips':
-        game = path.parent.name
-    target = job.scratch(name + '.mark.png')
-    try:
-        when = path.stat().st_mtime
-    except OSError:
-        when = None
-    try:
-        drawn = mark.render_marks(target, marks, fit, _picture_size(job, name), game=game, logo=mark.game_art(game),
-                                  fact=mark.moment(path), system=mark.system_name(), when=when,
-                                  title=str(options.get('title') or ''))
-    except Exception:  # the mark is decoration: a clip without it beats no clip
-        return None
-    return target if drawn else None
 
 
 # Replay inputs are self-contained local captures, never a playlist or network stream.
@@ -240,31 +217,105 @@ def _map_mix(graph):
     return ['-filter_complex', graph, '-map', '[a]'] if graph else ['-an']
 
 
+def _caption_font(job, text):
+    """Choose one installed font covering the caption, without passing its
+    text or character set to any child. Avoid silently exporting tofu."""
+    try:
+        _, listing, _ = run(['fc-match', '-s', '-f', '%{file}\t%{index}\t%{charset}\n', 'sans-serif:scalable=true'],
+                            job.work, 15, max_output=2 * 1024 ** 2)
+    except ToolError as error:
+        if error.reason == 'unavailable':
+            raise ToolError('Captions need Fontconfig (fc-match) and an installed font') from None
+        raise ToolError('Could not select an installed caption font') from None
+    needed = {ord(ch) for ch in text if not ch.isspace()}
+    for line in listing.decode('utf-8', 'replace').splitlines():
+        parts = line.split('\t', 2)
+        if len(parts) != 3:
+            continue
+        filename, index, charset = parts
+        if index != '0' or not filename.startswith('/'):
+            continue
+        path = Path(filename)
+        if path.suffix.lower() not in ('.ttf', '.otf', '.ttc', '.otc', '.woff', '.woff2'):
+            continue
+        try:
+            intervals = []
+            for item in charset.split():
+                first, _, last = item.partition('-')
+                intervals.append((int(first, 16), int(last or first, 16)))
+            if not all(any(lo <= ch <= hi for lo, hi in intervals) for ch in needed):
+                continue
+            with path.open('rb') as raw:
+                info = os.fstat(raw.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 32 * 1024 ** 2:
+                    continue
+                data = raw.read(32 * 1024 ** 2 + 1)
+            if not 0 < len(data) <= 32 * 1024 ** 2:
+                continue
+            font = job.scratch('caption-font' + path.suffix.lower())
+            font.write_bytes(data)
+            font.chmod(0o600)
+            return font.name
+        except (OSError, ValueError):
+            continue
+    raise ToolError('No installed caption font covers every character; install a font with the needed glyphs')
+
+
+def _caption(job, value):
+    """Treat the caption as literal text, never an FFmpeg expression."""
+    import textwrap
+    import unicodedata
+    if not isinstance(value, str) or len(value) > 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ToolError('Invalid vertical caption')
+    if not value.strip():
+        return ''
+    # Keep a generous safe area inside 1080 x 1920. User data is never
+    # embedded into the filter string; percent expressions are disabled.
+    lines = textwrap.wrap(value, width=32, break_long_words=True, break_on_hyphens=False)
+    if not lines:
+        return ''
+    font = _caption_font(job, value)
+    caption = job.scratch('vertical-caption.txt')
+    caption.write_text('\n'.join(lines), encoding='utf-8')
+    caption.chmod(0o600)
+    cells = max(sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in line) for line in lines)
+    fontsize = min(42, max(16, 165 // max(1, len(lines))), max(16, 820 // max(1, cells)))
+    return (f",drawtext=fontfile={font}:textfile={caption.name}:expansion=none:fontsize={fontsize}:"
+            "fontcolor=white:box=1:boxcolor=black@0.60:boxborderw=14:"
+            "x=(w-text_w)/2:y=1450-text_h:line_spacing=8")
+
+
 def media_vertical(job, options):
-    """A 9:16 video for phones and short-video apps, 1080 × 1920, with every audio track mixed into one,
-    since those apps play only the first. `fit` is "crop" (the middle of a wide picture fills the
-    frame) or "blur" (the whole picture over a blurred copy of itself). `marks` "on" draws the person's
-    marks (their layout in interface.json), "off" none; older jobs carry `brand` "hallmark" or "edge"
-    lays a small mark over it (the game's logo, what a game adapter caught, Pentad and the system;
-    tools/pentad_clip_brand.py), "off" (the default) none; `game` names the game's clips folder and
-    `title` puts the person's own words under the picture."""
+    """Portable 9:16 export. App-specific branding remains a host adapter;
+    this standalone operation renders the requested literal caption only."""
     window = _window(options)
     fit = choice(options, 'fit', ('crop', 'blur'), 'crop')
-    graph = VERTICAL_BLUR if fit == 'blur' else "crop='min(iw\\,ih*9/16)':ih,scale=1080:1920:flags=lanczos,setsar=1"
+    marks = choice(options, 'marks', ('on', 'off'), 'on')
+    caption = _caption(job, options.get('title') or '') if marks == 'on' else ''
+    graph = VERTICAL_BLUR if fit == 'blur' else VERTICAL_CROP
     for path in each(job.inputs):
         name = job.link(path)
         out = job.scratch(name + '.vertical.mp4')
-        audio = _clip_audio(job, name, options)
-        mark = _brand(job, path, name, options, fit)
-        video = f'[0:v:0]{graph}[v]' if not mark else f'[0:v:0]{graph}[base];[base][1:v]overlay=0:0:format=auto[v]'
-        inputs = (REPLAY_INPUT if 'audioMix' in options else []) + ['-i', name] + (['-i', mark.name] if mark else [])
-        _ffmpeg(job, [*window, *inputs, '-filter_complex', ';'.join(filter(None, (video, audio))),
-                      '-map', '[v]', *(['-map', '[a]'] if audio else ['-an']),
-                      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k',
-                      '-movflags', '+faststart', out.name],
-                source=None if window else name)
-        if 'audioSourceId' in options:
-            check_audio_source(path, options['audioSourceId'])
+        # Validate content before FFmpeg and reject an unbounded/invalid
+        # input duration instead of opening a nested media reference.
+        _duration(job, name, required=True, local=True)
+        count = _audio_tracks(job, name, local=True)
+        if count > 16:
+            raise ToolError('Too many audio tracks for a vertical export')
+        audio = ('[0:a:0]anull[a]' if count == 1 else
+                 ''.join(f'[0:a:{i}]' for i in range(count)) +
+                 f'amix=inputs={count}:normalize=0,alimiter=limit=0.98:level=0:latency=1[a]' if count else '')
+        video = f'[0:v:0]{graph}{caption}[v]'
+        try:
+            _ffmpeg(job, [*window, *LOCAL_MEDIA, '-i', name, '-filter_complex', ';'.join(filter(None, (video, audio))),
+                          '-map', '[v]', *(['-map', '[a]'] if audio else ['-an']),
+                          '-map_metadata', '-1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+                          '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k',
+                          '-movflags', '+faststart', out.name], source=None if window else name, local=True)
+        except ToolError as error:
+            if error.reason in ('unavailable', 'timeout'):
+                raise
+            raise ToolError('Could not render vertical video; check the input and FFmpeg caption/encoder support') from None
         job.publish(out, split_name(path.name)[0] + '-vertical', '.mp4')
     return {}
 
@@ -380,12 +431,12 @@ def redact_graph(boxes, width, height):
     return (';'.join(graph), f'[{last}]') if graph else (None, None)
 
 
-def _audio_tracks(job, name):
+def _audio_tracks(job, name, *, local=False):
     """How many audio tracks a file has: game sound and the microphone are recorded apart."""
     # An empty listing is silence. A failed listing tells us nothing: assuming a
     # single track can silently omit the microphone from an otherwise valid export.
-    _, out, _ = run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', name],
-                    job.work, 30)
+    _, out, _ = run(['ffprobe', '-v', 'error', *(LOCAL_MEDIA if local else []), '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', name],
+                    job.work, 30, max_output=64 * 1024)
     # MPEG-TS can list a stream both under its program and at top level.
     tracks = {line.strip().split(b',', 1)[0] for line in out.splitlines() if line.strip()}
     if any(not index.isdigit() for index in tracks):

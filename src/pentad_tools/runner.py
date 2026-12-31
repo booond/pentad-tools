@@ -10,33 +10,31 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pentad_tools.catalog import TOOLS
+from pentad_tools.catalog import TOOLS, validate_options
 from pentad_tools.engine import pentad_file_tool as engine
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) - {"operation", "inputs", "options"}:
+    if not isinstance(data, dict) or set(data) - {"operation", "inputs", "options", "text"}:
         raise ValueError("Expected operation, inputs and optional options")
     op = data.get("operation")
     if not isinstance(op, str) or op not in TOOLS:
         raise ValueError("Unsupported standalone operation")
     spec = TOOLS[op]
     inputs = data.get("inputs")
-    if not isinstance(inputs, list) or not spec.minimum <= len(inputs) <= spec.maximum:
-        raise ValueError(
-            f"{spec.label}: select {spec.minimum}–{spec.maximum} local files"
-        )
-    options = data.get("options", {})
-    if not isinstance(options, dict) or set(options) - (
-        {spec.option} if spec.option else set()
+    text = data.get("text")
+    if "text" in data and (
+        op != "checksum" or not isinstance(text, str) or len(text.encode("utf-8")) > engine.MAX_TEXT
     ):
-        raise ValueError("Unsupported options for " + spec.label)
-    if spec.option:
-        value = options.get(spec.option, spec.choices[0])
-        if value not in spec.choices:
-            raise ValueError("Unsupported value for " + spec.option)
-        options = {spec.option: value}
-    return {"operation": op, "inputs": inputs, "options": options}
+        raise ValueError("Text is only supported by checksum, up to 256 KiB")
+    minimum = 0 if op == "checksum" and text is not None else spec.minimum
+    if not isinstance(inputs, list) or not minimum <= len(inputs) <= spec.maximum:
+        raise ValueError(
+            f"{spec.label}: select {minimum}–{spec.maximum} local files"
+        )
+    options = validate_options(spec, data.get("options", {}))
+    return {"operation": op, "inputs": inputs, "options": options,
+            **({"text": text} if text is not None else {})}
 
 
 def main():

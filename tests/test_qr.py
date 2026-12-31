@@ -27,7 +27,7 @@ class MatrixTests(unittest.TestCase):
         output = ('\n'.join(''.join('##' if c == '1' else '  ' for c in row) for row in matrix) + '\n').encode()
         runner = mock.Mock(return_value=(0, output, b''))
         self.assertEqual(qr.encode_matrix(payload, runner), matrix)
-        runner.assert_called_once_with(['qrencode', '-t', 'ASCII', '-m', '0', '-s', '1', '-o', '-'], None, 4, stdin=payload.encode())
+        runner.assert_called_once_with(['qrencode', '-t', 'ASCII', '-m', '0', '-s', '1', '-o', '-'], None, 4, stdin=payload.encode(), max_output=qr.MAX_MODULES * (2 * qr.MAX_MODULES + 2))
         for invalid in ['', ' ', '\0', 'x' * 4097, None]:
             with self.subTest(invalid=type(invalid)), self.assertRaises(ValueError):
                 qr.encode_matrix(invalid, runner)
