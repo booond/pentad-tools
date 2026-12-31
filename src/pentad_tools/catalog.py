@@ -53,6 +53,8 @@ class Tool:
     extra: tuple[Field, ...] = ()
     primary_kind: str = "choice"
     gui: bool = True
+    choice_requires: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    extension_requires: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @cached_property
     def fields(self):
@@ -72,10 +74,40 @@ class Tool:
         )
         return first + self.extra
 
-    def missing(self, availability=None):
+    @cached_property
+    def backends(self):
+        return tuple(dict.fromkeys((*self.requires, *(cmd for _, cmds in
+            self.choice_requires + self.extension_requires for cmd in cmds))))
+
+    def missing(self, availability=None, *, values=None, names=()):
+        required = list(self.requires)
+        if values is not None and self.choice_requires:
+            required.extend(dict(self.choice_requires).get(values.get(self.option, self.choices[0]), ()))
+        if self.extension_requires:
+            for name in names:
+                suffix = next((extension for extension, _ in self.extension_requires
+                               if name.lower().endswith("." + extension)), None)
+                if suffix is not None:
+                    required.extend(dict(self.extension_requires)[suffix])
+                else:
+                    # Unknown extensions may be autodetected by 7z.
+                    required.append("7z")
+        required = dict.fromkeys(required)
         if availability is None:
-            return [cmd for cmd in self.requires if which(cmd) is None]
-        return [cmd for cmd in self.requires if not availability[cmd]]
+            return [cmd for cmd in required if which(cmd) is None]
+        return [cmd for cmd in required if not availability[cmd]]
+
+    def conditional_availability(self, availability):
+        result = {}
+        if self.choice_requires:
+            result["requiresByChoice"] = dict(self.choice_requires)
+            result["missingByChoice"] = {name: [cmd for cmd in cmds if not availability[cmd]]
+                                         for name, cmds in self.choice_requires}
+        if self.extension_requires:
+            result["requiresByExtension"] = dict(self.extension_requires)
+            result["missingByExtension"] = {name: [cmd for cmd in cmds if not availability[cmd]]
+                                            for name, cmds in self.extension_requires}
+        return result
 
 
 IMAGES = ("png", "jpg", "jpeg", "webp", "avif", "heic", "bmp", "tiff", "ppm", "gif")
@@ -83,6 +115,14 @@ COMPRESSIBLE_IMAGES = ("png", "jpg", "jpeg", "webp", "avif", "heic", "jxl")
 BARCODE_IMAGES = IMAGES + ("tif",)
 VIDEO = ("mp4", "m4v", "mkv", "webm", "mov", "avi", "ogv")
 AUDIO = VIDEO + ("wav", "flac", "mp3", "ogg", "m4a", "opus")
+# Compound suffixes first. Executable availability is not a codec guarantee.
+ARCHIVE_BACKENDS = (
+    ("tar.gz", ("gzip",)), ("tgz", ("gzip",)),
+    ("tar.bz2", ("bzip2",)), ("tbz2", ("bzip2",)), ("tbz", ("bzip2",)),
+    ("tar.xz", ("xz",)), ("txz", ("xz",)),
+    ("tar.zst", ("zstd",)), ("tzst", ("zstd",)),
+    ("tar", ()), ("zip", ()), ("7z", ("7z",)), ("rar", ("7z",)), ("jar", ()),
+)
 TOOLS = {
     t.id: t
     for t in (
@@ -337,6 +377,16 @@ TOOLS = {
             choices=("mp3", "m4a", "flac", "wav", "opus"),
         ),
         Tool(
+            "archive.create", "Create archive", (), option="format",
+            choices=("zip", "7z", "tar.zst"),
+            choice_requires=(("zip", ()), ("7z", ("7z",)), ("tar.zst", ("tar", "zstd"))),
+        ),
+        Tool(
+            "archive.extract", "Extract archive", tuple(name for name, _ in ARCHIVE_BACKENDS),
+            maximum=20, extra=(Field("password", "secret", label="Password (optional)"),),
+            extension_requires=ARCHIVE_BACKENDS,
+        ),
+        Tool(
             "checksum",
             "File checksum",
             (),
@@ -356,7 +406,7 @@ def discovery():
     on the next discovery. The package version lets clients namespace their
     cache without launching a second interpreter just for --version.
     """
-    required = dict.fromkeys(cmd for tool in TOOLS.values() for cmd in tool.requires)
+    required = dict.fromkeys(cmd for tool in TOOLS.values() for cmd in tool.backends)
     availability = {cmd: which(cmd) is not None for cmd in required}
     return {
         "protocol": PROTOCOL,
@@ -369,6 +419,7 @@ def discovery():
                 "maximum": tool.maximum,
                 "requires": tool.requires,
                 "missing": tool.missing(availability),
+                **tool.conditional_availability(availability),
                 "options": ({tool.option: tool.choices} if tool.option else {}),
                 "optionFields": [field.describe() for field in tool.fields],
                 "readOnly": tool.read_only,
@@ -400,7 +451,9 @@ def validate_options(spec, values):
             raise ValueError("Invalid value for " + key)
         if field.kind == "secret":
             if not value:
-                raise ValueError("Enter " + (field.label or key).lower())
+                if field.required and field.active(merged):
+                    raise ValueError("Enter " + (field.label or key).lower())
+                continue
             try:
                 encoded = value.encode("utf-8", "strict")
             except UnicodeError:

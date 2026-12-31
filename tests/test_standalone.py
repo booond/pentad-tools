@@ -125,7 +125,7 @@ class Contract(unittest.TestCase):
         from unittest.mock import patch
         from pentad_tools.catalog import discovery
 
-        required = {cmd for spec in TOOLS.values() for cmd in spec.requires}
+        required = {cmd for spec in TOOLS.values() for cmd in spec.backends}
         with patch("pentad_tools.catalog.which", side_effect=lambda cmd: None if cmd == "magick" else "/fixture/" + cmd) as probe:
             first = discovery()
             self.assertEqual(probe.call_count, len(required))
@@ -526,8 +526,8 @@ time.sleep(30)
             "pdf.images",
         }
         self.assertTrue(added <= set(TOOLS))
-        self.assertEqual(len(TOOLS), 27)
-        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 24)
+        self.assertEqual(len(TOOLS), 29)
+        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 26)
         for op, spec in TOOLS.items():
             with self.subTest(op=op):
                 _, engine_min, engine_max = OPERATIONS.get(op, (None, 0, 0))

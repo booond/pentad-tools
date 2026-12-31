@@ -230,12 +230,14 @@ def _die_with_parent():
         pass
 
 
-def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None, max_output=None):
+def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None, max_output=None,
+                       stdout_sink=None, max_stdout_bytes=None):
     """Read progress while draining both pipes. A stalled write or a descendant holding a
     pipe open after its parent exits must count against the same deadline as the CLI."""
     deadline = time.monotonic() + timeout
     out, err = bytearray(), bytearray()
     start = 0
+    stdout_size = 0
 
     def remaining():
         check_cancelled()
@@ -283,6 +285,12 @@ def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None, max_out
                 else:
                     data = os.read(key.fd, 65536)
                     if data:
+                        if pipe is process.stdout and stdout_sink is not None:
+                            stdout_size += len(data)
+                            if stdout_size > max_stdout_bytes:
+                                raise ToolError('Local helper output is too large', reason='invalid-input')
+                            stdout_sink.write(data)
+                            continue
                         target = err if pipe is process.stderr else out
                         if max_output is not None and len(target) + len(data) > max_output:
                             raise ToolError('Local helper output is too large', reason='invalid-input')
@@ -301,7 +309,8 @@ def _communicate_lines(process, stdin, timeout, on_line, cancel_fd=None, max_out
     return bytes(out), bytes(err)
 
 
-def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=None, max_output=None):
+def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=None, max_output=None,
+        stdout_sink=None, max_stdout_bytes=None):
     """Run a CLI in its own process group; return (code, stdout, stderr). With `on_line`, every
     line the CLI writes to stdout is also passed to it while the CLI runs.
 
@@ -309,6 +318,8 @@ def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=N
     scope raises Cancelled instead of returning. preexec_fn is not safe with threads, so in
     threaded mode the child does not get PR_SET_PDEATHSIG; the worker kills tracked groups on
     cancel and shutdown instead."""
+    if stdout_sink is not None and (on_line is not None or max_stdout_bytes is None or max_output is None or max_stdout_bytes < 0):
+        raise ValueError('Streaming output requires separate stdout/stderr limits and no line callback')
     name = argv[0]
     scope = current_scope()
     if scope is not None:
@@ -323,10 +334,10 @@ def run(argv, cwd, timeout, stdin=None, ok_codes=(0,), on_line=None, cancel_fd=N
     if scope is not None:
         scope.attach(process)
     try:
-        if on_line is None and cancel_fd is None and max_output is None:
+        if on_line is None and cancel_fd is None and max_output is None and stdout_sink is None:
             out, err = process.communicate(stdin, timeout=timeout)
         else:
-            out, err = _communicate_lines(process, stdin, timeout, on_line, cancel_fd, max_output)
+            out, err = _communicate_lines(process, stdin, timeout, on_line, cancel_fd, max_output, stdout_sink, max_stdout_bytes)
     except subprocess.TimeoutExpired:
         _kill(process)
         raise ToolError(f'{name} took longer than {timeout} s and was stopped', reason='timeout') from None

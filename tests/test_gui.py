@@ -119,6 +119,38 @@ class Gui(unittest.TestCase):
         self.assertEqual(field.text(),"")
         self.assertEqual(src.read_bytes(),initial)
 
+    def test_archive_zip_form_without_native_backend_and_optional_secret(self):
+        from unittest.mock import patch
+        source=self.root/"selected.txt"
+        source.write_bytes(b"fixture")
+        with patch("pentad_tools.catalog.which", return_value=None):
+            self.select("archive.create")
+            self.w.add_files([source])
+            self.assertTrue(self.w.run.isEnabled())
+            self.w.option.setCurrentText("7z")
+            self.assertFalse(self.w.run.isEnabled())
+            self.assertIn("7z",self.w.state.text())
+            self.w.option.setCurrentText("tar.zst")
+            self.assertFalse(self.w.run.isEnabled())
+            self.w.option.setCurrentText("zip")
+            self.assertTrue(self.w.run.isEnabled())
+            result=self.click_run()
+            self.assertTrue(result["ok"],result)
+            packed=self.root/result["outputs"][0]["name"]
+            self.w.inputs.clear()
+            self.select("archive.extract")
+            self.w.add_files([packed])
+            field=self.w.extra_widgets["password"]
+            self.assertEqual(field.echoMode(),QLineEdit.EchoMode.Password)
+            self.assertTrue(self.w.run.isEnabled())
+            field.setText("optional fixture")
+            result=self.click_run()
+            self.assertTrue(result["ok"],result)
+            self.assertEqual(field.text(),"")
+            self.assertNotIn("optional fixture",self.w.state.text())
+            folder=self.root/result["outputs"][0]["name"]
+            self.assertEqual((folder/source.name).read_bytes(),b"fixture")
+
     @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
     def test_gui_creates_real_webp_and_preserves_input(self):
         from test_standalone import png_bytes

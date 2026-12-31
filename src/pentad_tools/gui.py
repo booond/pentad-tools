@@ -272,12 +272,17 @@ class Window(QMainWindow):
                 self.extra_widgets[field.id], field.active(values)
             )
 
+    def missing_backends(self, spec, values=None):
+        names = [self.inputs.item(i).data(Qt.ItemDataRole.UserRole)
+                 for i in range(self.inputs.count())]
+        return spec.missing(values=self.option_values() if values is None else values, names=names)
+
     def refresh(self, *_):
         spec = self.spec()
         values = self.option_values()
         self.update_option_visibility(values)
         count = self.inputs.count()
-        missing = spec.missing()
+        missing = self.missing_backends(spec, values)
         problem = self.option_problem(values)
         self.count.setText(f"Files · {count}" if count else "Files")
         if missing:
@@ -294,6 +299,10 @@ class Window(QMainWindow):
             hint = "Creates a protected copy; keep the password somewhere safe. The original is kept."
         elif spec.id == "pdf.unlock":
             hint = "Creates an unprotected copy. The protected original is kept."
+        elif spec.id == "archive.extract":
+            hint = "Extracts into a new folder; links and unsafe paths are rejected. Originals are kept."
+        elif spec.id == "archive.create":
+            hint = "Packs selected files into a new archive; originals are kept."
         else:
             hint = (
                 "Reads files without modifying them."
@@ -314,7 +323,7 @@ class Window(QMainWindow):
         self.run.setEnabled(
             ready
             and not (self.option_problem() if problem is None else problem)
-            and not (spec.missing() if missing is None else missing)
+            and not (self.missing_backends(spec) if missing is None else missing)
         )
         self.remove.setEnabled(self.job is None and bool(self.inputs.selectedItems()))
 
