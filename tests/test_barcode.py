@@ -12,8 +12,8 @@ from unittest.mock import Mock
 
 # Import dispatcher first: the inherited engine modules share its sibling path.
 from pentad_tools.engine import pentad_file_tool
-from pentad_tool_core import ToolError, run
-from pentad_tool_barcode import (
+from pentad_tools.engine.pentad_tool_core import ToolError, run
+from pentad_tools.engine.pentad_tool_barcode import (
     parse_zbar_xml,
     verify_raw,
     public_code,

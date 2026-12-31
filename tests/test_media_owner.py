@@ -12,8 +12,8 @@ import unittest
 
 from pentad_tools.catalog import TOOLS, validate_options
 from pentad_tools.engine import pentad_file_tool
-import pentad_tool_speech as speech
-import pentad_tool_core as core
+from pentad_tools.engine import pentad_tool_speech as speech
+from pentad_tools.engine import pentad_tool_core as core
 import test_standalone as standalone
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Requires native FFmpeg")

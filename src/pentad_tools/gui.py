@@ -91,6 +91,8 @@ class Window(QMainWindow):
         layout = QVBoxLayout(self.page)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(10)
+        # Keep the QR entry accessible without consuming a second full row
+        # on compact editing forms.
         head = QHBoxLayout()
         layout.addLayout(head)
         self.tool = QComboBox()
@@ -117,6 +119,11 @@ class Window(QMainWindow):
         self.remove = QPushButton("Remove")
         files.addWidget(self.remove)
         files.addWidget(self.add)
+        self.qr_button = QPushButton("&QR…")
+        self.qr_button.setAccessibleName("Create QR code")
+        self.qr_button.setToolTip("Create a styled QR code")
+        self.qr_button.clicked.connect(self.create_qr)
+        files.addWidget(self.qr_button)
         self.inputs = Inputs()
         layout.addWidget(self.inputs, 1)
         self.state = QLabel()
@@ -169,6 +176,15 @@ class Window(QMainWindow):
         self.inputs.model().rowsMoved.connect(self.refresh)
         self.choose()
         self.add_files(paths)
+
+    def create_qr(self):
+        from .qr_dialog import QrDialog
+
+        dialog = QrDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def spec(self):
         return TOOLS[self.tool.currentData()]

@@ -5,8 +5,8 @@ import re
 import threading
 import time
 
-from pentad_tool_heif import check_heif, HEIF_SUFFIXES, INVALID as HEIF_INVALID
-from pentad_tool_core import MAX_TEXT, ToolError, _savings, choice, each, run, split_name
+from .pentad_tool_heif import check_heif, HEIF_SUFFIXES, INVALID as HEIF_INVALID
+from .pentad_tool_core import MAX_TEXT, ToolError, _savings, choice, each, run, split_name
 
 
 IMAGE_FORMATS = {'jpg': ('.jpg', 90), 'png': ('.png', None), 'webp': ('.webp', 85), 'avif': ('.avif', 60), 'heic': ('.heic', 70)}
@@ -422,7 +422,7 @@ def image_ocr_words(job, options, *, resolved_language=None):
 
 
 def image_barcode(job, options):
-    from pentad_tool_barcode import decode_image, public_code, MAX_CODES, MAX_TOTAL_BYTES
+    from .pentad_tool_barcode import decode_image, public_code, MAX_CODES, MAX_TOTAL_BYTES
     codes, texts = [], []
     total = 0
     truncated = False

@@ -36,3 +36,8 @@ without vendored Qt/PySide, codecs, FFmpeg, ImageMagick, Poppler,
 Tesseract or qpdf. Optional independently installed dependencies carry
 their own respective notices and licenses. No extra rights to those
 works or to third-party marks are granted by the project license.
+
+QR renderer and original theme presets: derived from the Pentad V4 draft
+at https://github.com/maxxxbond/pentad/pull/190 (commit f00620934d8d60056ff694023a37548a99cca784),
+GPL-3.0-only. The canonical renderer and protocol client now live here; no
+third-party theme images or code are bundled. See docs/QR.md.

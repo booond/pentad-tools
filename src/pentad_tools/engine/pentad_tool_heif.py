@@ -4,7 +4,7 @@ ImageMagick/libheif can return just the primary item even for a timed sequence.
 Walk box headers by extent, not codec data or filename. Accept one primary image
 and its grid tiles/alpha/thumbnail references; refuse unfamiliar arrangements.
 """
-from pentad_tool_core import ToolError
+from .pentad_tool_core import ToolError
 
 INVALID = 'Could not verify a single still image in the HEIF/AVIF container'
 MULTIPLE = 'Cannot edit an image sequence or collection without losing frames'

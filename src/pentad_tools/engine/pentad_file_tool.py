@@ -14,22 +14,15 @@ import signal
 import stat
 import sys
 
-# Sibling modules live next to this file. `python3 -I` leaves the script
-# directory off sys.path; append it (never prepend) so the standard
-# library still wins over anything in this directory.
-_HERE = os.path.dirname(os.path.abspath(__file__))
-if _HERE not in sys.path:
-    sys.path.append(_HERE)
-
-from pentad_tool_archive import archive_create, archive_extract, checksum
+from .pentad_tool_archive import archive_create, archive_extract, checksum
 # page_ranges, parse_pages, parse_time and split_name are re-exported for the unit tests.
-from pentad_tool_core import (MAX_INPUTS, MAX_REQUEST, MAX_TEXT, Cancelled, Job, ToolError, _cancel, check_cancelled, describe,
+from .pentad_tool_core import (MAX_INPUTS, MAX_REQUEST, MAX_TEXT, Cancelled, Job, ToolError, _cancel, check_cancelled, describe,
                               file_path, page_ranges, parse_pages, parse_time, run, split_name)
-from pentad_tool_image import (image_barcode, image_compress, image_convert, image_crop, image_frame, image_ocr, image_pdf, image_resize,
+from .pentad_tool_image import (image_barcode, image_compress, image_convert, image_crop, image_frame, image_ocr, image_pdf, image_resize,
                                image_rotate, image_strip, ocr_languages)
-from pentad_tool_media import media_audio, media_fit, media_gif, media_reel, media_trim, media_vertical, media_video
-from pentad_tool_speech import media_subtitles, media_silence
-from pentad_tool_pdf import (pdf_compress, pdf_delete, pdf_extract, pdf_images, pdf_lock, pdf_merge, pdf_rotate,
+from .pentad_tool_media import media_audio, media_fit, media_gif, media_reel, media_trim, media_vertical, media_video
+from .pentad_tool_speech import media_subtitles, media_silence
+from .pentad_tool_pdf import (pdf_compress, pdf_delete, pdf_extract, pdf_images, pdf_lock, pdf_merge, pdf_rotate,
                              pdf_split, pdf_text, pdf_unlock)
 
 

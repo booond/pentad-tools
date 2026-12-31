@@ -21,6 +21,11 @@ def runner_argv(protocol=None):
     ]
 
 
+def qr_argv():
+    return [sys.executable, "-I", os.path.join(os.path.dirname(__file__), "engine", "pentad_qr.py"),
+            "--protocol", "1"]
+
+
 def main(argv=None):
     import argparse
 
@@ -36,6 +41,8 @@ def main(argv=None):
     )
     job = sub.add_parser("run", help="Read one file.run payload from stdin")
     job.add_argument("--protocol", type=int, required=True)
+    qr = sub.add_parser("qr", help="Render or save a local QR code from stdin")
+    qr.add_argument("--protocol", type=int, required=True)
     args = parser.parse_args(argv)
     if args.command == "list":
         import json
@@ -43,6 +50,10 @@ def main(argv=None):
 
         print(json.dumps(discovery()))
         return 0
+    if args.command == "qr":
+        from .engine.pentad_qr import main as qr_main
+
+        return qr_main(["--protocol", str(args.protocol)])
     if args.command == "run":
         cmd = runner_argv(args.protocol)
         os.execv(cmd[0], cmd)

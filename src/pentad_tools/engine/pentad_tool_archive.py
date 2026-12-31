@@ -8,7 +8,7 @@ import stat
 import time
 import binascii
 
-from pentad_tool_core import TAR_SUFFIXES, ToolError, check_cancelled, choice, each, report, run, split_name
+from .pentad_tool_core import TAR_SUFFIXES, ToolError, check_cancelled, choice, each, report, run, split_name
 
 
 # Limits cover the complete batch, including implicitly created directories.

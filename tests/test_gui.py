@@ -151,6 +151,16 @@ class Gui(unittest.TestCase):
             folder=self.root/result["outputs"][0]["name"]
             self.assertEqual((folder/source.name).read_bytes(),b"fixture")
 
+    def test_combined_main_window_qr_entry_is_accessible(self):
+        from unittest.mock import patch
+        self.w.resize(335, 320)
+        QTest.qWait(20)
+        self.assertTrue(self.w.qr_button.isVisible())
+        self.assertEqual(self.w.qr_button.accessibleName(), "Create QR code")
+        with patch("pentad_tools.qr_dialog.QrDialog.exec", return_value=0) as opened:
+            QTest.mouseClick(self.w.qr_button, Qt.MouseButton.LeftButton)
+            opened.assert_called_once()
+
     def test_media_forms_caption_visibility_and_offline_model_hint(self):
         from unittest.mock import patch
         source=self.root/"synthetic.mp4"

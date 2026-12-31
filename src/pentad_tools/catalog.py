@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 from functools import cached_property
 from shutil import which
-from . import __version__
+from . import __version__, HOST_PROTOCOL
 
 PROTOCOL = 1
 
@@ -436,11 +436,16 @@ def discovery():
     on the next discovery. The package version lets clients namespace their
     cache without launching a second interpreter just for --version.
     """
+    from .qr_catalog import theme_catalog
+
     required = dict.fromkeys(cmd for tool in TOOLS.values() for cmd in tool.backends)
     availability = {cmd: which(cmd) is not None for cmd in required}
     return {
         "protocol": PROTOCOL,
         "version": __version__,
+        "qrProtocol": 1,
+        "hostProtocol": HOST_PROTOCOL,
+        "qrThemes": theme_catalog(),
         "operations": [
             {
                 "id": tool.id,
@@ -453,6 +458,7 @@ def discovery():
                 "options": ({tool.option: tool.choices} if tool.option else {}),
                 "optionFields": [field.describe() for field in tool.fields],
                 "readOnly": tool.read_only,
+                **({"acceptsText": True} if tool.id == "checksum" else {}),
                 "gui": tool.gui,
                 "extensions": tool.extensions,
             }

@@ -44,3 +44,23 @@ Extraction limits: 10,000 archive entries, 20,000 materialized paths, 1 GiB per 
 - `media.subtitles`: 1–5 audio/video files, language auto or supported identifier, format srt/vtt, words 5/7/12, burn no/yes (requires video/libass). One process handles the batch with cached small model.
 - `media.silence`: one audio/video file, language, padding small/normal/loose, subtitles no/yes. Auto-editor's local loudness edit plus padded spoken ranges; when requested, subtitles come from the actual cut result. Missing speech refuses a cut/cue publication.
 - Speech inputs use bounded private 16 kHz mono PCM, no playlist/network demuxer. `--local_files_only True`, offline HuggingFace environment, no inherited API tokens, no automatic model download or online retry. Trusted installed helpers are not an OS sandbox. Timing JSON is bounded and validated before cues or edit ranges, private output copies, cancellation and job cleanup, three-hour total deadline. Backend probes detect executable presence, not cached model or codec eligibility.
+
+
+### Trusted host library v1
+
+The combined review candidate advertises `hostProtocol: 1` alongside `qrProtocol: 1`, four QR themes and the typed file-operation catalog. This is additive; existing one-shot CLI protocol 1 is unchanged. Install the same reviewed package into the host Python environment. Do not dynamically add paths provided by an executable or import bare helper modules from another checkout. The package's engine imports are namespaced to avoid accidentally executing host copies.
+
+```python
+from pentad_tools.host import FileSession, HOST_PROTOCOL
+
+assert HOST_PROTOCOL == 1
+job = FileSession()
+# Run synchronously on a host-owned worker thread; progress receives 0..1.
+result = job.run({"operation": "checksum", "inputs": [], "text": "example", "options": {}},
+                 progress=lambda fraction: None)
+# The host may call job.cancel() on another thread, including before dispatch.
+```
+
+A FileSession is single-use; each request owns its cancellation state and native child groups. It does not configure signals or start UI. Host cancellation must be propagated during work and shutdown, and the host must wait for terminal cleanup. Successful results retain file.run's shape. Failures add bounded machine-readable `errorCode` and user-facing `reason`, with `cancelled: true` for cancellation or timeout. Never restart a job that may have published output. Library API presence is checked separately from CLI availability: a pipx package can expose a CLI without being importable by the host interpreter. No fallback to a risky legacy writer after a terminal owner error. For text checksum, pass `text` (maximum 256 KiB UTF-8) and optionally zero local files; the file-selection catalog retains its existing minimum and adds `acceptsText: true`.
+
+The alpha candidate is not a released package. Downstream packaging must pin the reviewed source revision and verified release artifact, and test QR rendering, structured barcode decoding and file jobs against the same installed artifact before dropping legacy code.

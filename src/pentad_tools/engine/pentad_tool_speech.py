@@ -13,8 +13,8 @@ import shutil
 import time
 import wave
 
-from pentad_tool_core import ToolError, check_cancelled, choice, each, reporter, run, split_name
-from pentad_tool_media import _ffmpeg, _duration, LOCAL_MEDIA
+from .pentad_tool_core import ToolError, check_cancelled, choice, each, reporter, run, split_name
+from .pentad_tool_media import _ffmpeg, _duration, LOCAL_MEDIA
 
 WHISPER = 'whisper-ctranslate2'
 AUTO_EDITOR = 'auto-editor'

@@ -14,9 +14,8 @@ from unittest.mock import patch
 import zipfile
 
 from pentad_tools.catalog import TOOLS, discovery, validate_options
-from pentad_tools.engine import pentad_file_tool  # establishes extracted engine imports
-import pentad_tool_archive as archive
-import pentad_tool_core as core
+from pentad_tools.engine import pentad_tool_archive as archive
+from pentad_tools.engine import pentad_tool_core as core
 import test_standalone as standalone
 
 

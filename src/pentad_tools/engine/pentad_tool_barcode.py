@@ -10,7 +10,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
-from pentad_tool_core import ToolError, check_cancelled, run
+from .pentad_tool_core import ToolError, check_cancelled, run
 
 MAX_XML_BYTES = 2 * 1024 * 1024
 MAX_CODES = 64

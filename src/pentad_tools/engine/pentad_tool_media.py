@@ -7,7 +7,7 @@ import os
 import stat
 from pathlib import Path
 
-from pentad_tool_core import ToolError, _savings, choice, each, parse_time, reporter, reports_progress, run, split_name
+from .pentad_tool_core import ToolError, _savings, choice, each, parse_time, reporter, reports_progress, run, split_name
 
 
 FFMPEG = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-abort_on', 'empty_output']

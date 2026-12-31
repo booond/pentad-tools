@@ -3,7 +3,7 @@
 import os
 import re
 
-from pentad_tool_core import MAX_TEXT, ToolError, _savings, check_cancelled, choice, each, page_ranges, parse_pages, run, secret, split_name
+from .pentad_tool_core import MAX_TEXT, ToolError, _savings, check_cancelled, choice, each, page_ranges, parse_pages, run, secret, split_name
 
 
 def _pdf(job, path):
