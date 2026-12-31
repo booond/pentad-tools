@@ -29,6 +29,7 @@ class Field:
             "choices": self.choices,
             "default": self.default,
             "required": self.required,
+            **({"sensitive": True} if self.kind == "secret" else {}),
             "label": self.label or self.id.capitalize(),
             **(
                 {"when": {"field": self.when[0], "values": self.when[1:]}}
@@ -218,6 +219,14 @@ TOOLS = {
         ),
         Tool("pdf.text", "PDF to text", ("pdf",), ("qpdf", "pdftotext"), maximum=1),
         Tool(
+            "pdf.lock", "Protect PDF with password", ("pdf",), ("qpdf",),
+            maximum=1, extra=(Field("password", "secret", required=True, label="New password"),),
+        ),
+        Tool(
+            "pdf.unlock", "Unlock PDF (copy)", ("pdf",), ("qpdf",),
+            maximum=1, extra=(Field("password", "secret", required=True, label="Current password"),),
+        ),
+        Tool(
             "pdf.compress",
             "Compress PDF",
             ("pdf",),
@@ -389,6 +398,22 @@ def validate_options(spec, values):
             continue
         if not isinstance(value, str):
             raise ValueError("Invalid value for " + key)
+        if field.kind == "secret":
+            if not value:
+                raise ValueError("Enter " + (field.label or key).lower())
+            try:
+                encoded = value.encode("utf-8", "strict")
+            except UnicodeError:
+                raise ValueError("Invalid password") from None
+            if any(ch in value for ch in ("\n", "\r", "\x00")) or len(value) > 512:
+                raise ValueError("The password cannot contain line breaks or NUL and is limited to 512 characters")
+            # AES-256 PDF passwords are limited to 127 UTF-8 bytes. Reject
+            # longer new passwords rather than creating a silently truncated one.
+            if spec.id == "pdf.lock" and len(encoded) > 127:
+                raise ValueError("A new PDF password is limited to 127 UTF-8 bytes")
+            if field.active(merged):
+                result[key] = value
+            continue
         if not value:
             if (
                 field.required or (field.default and field.kind == "choice")

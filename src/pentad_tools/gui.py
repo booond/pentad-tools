@@ -27,6 +27,18 @@ from .catalog import TOOLS, validate_options
 from .cli import runner_argv
 
 
+def password_edit(value=""):
+    widget = QLineEdit(value)
+    # Qt counts UTF-16 code units; the validator applies the actual
+    # character/UTF-8 length limits instead of silently cutting a valid value.
+    widget.setMaxLength(1024)
+    widget.setEchoMode(QLineEdit.EchoMode.Password)
+    widget.setInputMethodHints(Qt.InputMethodHint.ImhHiddenText
+                               | Qt.InputMethodHint.ImhSensitiveData
+                               | Qt.InputMethodHint.ImhNoPredictiveText)
+    return widget
+
+
 class Inputs(QListWidget):
     filesDropped = Signal(list)
 
@@ -95,6 +107,7 @@ class Window(QMainWindow):
         self.extra_form.setContentsMargins(0, 0, 0, 0)
         self.extra_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.extra_widgets = {}
+        self.password_confirmation = None
         layout.addWidget(self.extra_panel)
         files = QHBoxLayout()
         layout.addLayout(files)
@@ -176,6 +189,7 @@ class Window(QMainWindow):
         while self.extra_form.rowCount():
             self.extra_form.removeRow(0)
         self.extra_widgets = {}
+        self.password_confirmation = None
         for field in spec.extra:
             if field.kind == "choice":
                 widget = QComboBox()
@@ -187,8 +201,9 @@ class Window(QMainWindow):
                 widget.setChecked(field.default)
                 widget.toggled.connect(self.refresh)
             else:
-                widget = QLineEdit(field.default)
-                widget.setMaxLength(1000 if field.kind == "pages" else 200)
+                widget = password_edit(field.default) if field.kind == "secret" else QLineEdit(field.default)
+                if field.kind != "secret":
+                    widget.setMaxLength(1000 if field.kind == "pages" else 200)
                 widget.setPlaceholderText(
                     {
                         "pixels": "Pixels",
@@ -203,6 +218,13 @@ class Window(QMainWindow):
             widget.setAccessibleName(label)
             self.extra_form.addRow(label, widget)
             self.extra_widgets[field.id] = widget
+        if spec.id == "pdf.lock":
+            # Confirmation is a form-only safety check. The runner receives
+            # one user password and never receives or stores the confirmation.
+            self.password_confirmation = password_edit()
+            self.password_confirmation.setAccessibleName("Confirm new password")
+            self.password_confirmation.textChanged.connect(self.refresh)
+            self.extra_form.addRow("Confirm new password", self.password_confirmation)
         self.extra_panel.setVisible(bool(spec.extra))
         self.refresh()
 
@@ -232,6 +254,12 @@ class Window(QMainWindow):
             validate_options(spec, values)
         except ValueError as error:
             return str(error)
+        if self.password_confirmation is not None:
+            confirmation = self.password_confirmation.text()
+            if not confirmation:
+                return "Confirm the new password"
+            if confirmation != values.get("password"):
+                return "The passwords do not match"
         return ""
 
     def update_option_visibility(self, values=None):
@@ -262,6 +290,10 @@ class Window(QMainWindow):
             hint = f"This tool accepts at most {spec.maximum} files."
         elif problem:
             hint = problem
+        elif spec.id == "pdf.lock":
+            hint = "Creates a protected copy; keep the password somewhere safe. The original is kept."
+        elif spec.id == "pdf.unlock":
+            hint = "Creates an unprotected copy. The protected original is kept."
         else:
             hint = (
                 "Reads files without modifying them."
@@ -370,6 +402,19 @@ class Window(QMainWindow):
             },
             ensure_ascii=True,
         ).encode()
+        # Keep the password in the dispatch buffer only; never in a draft
+        # or visible field after starting. Signal blocking avoids refreshing
+        # the form or clearing the result mid-dispatch.
+        for field in spec.extra:
+            if field.kind == "secret":
+                widget = self.extra_widgets[field.id]
+                blocked = widget.blockSignals(True)
+                widget.clear()
+                widget.blockSignals(blocked)
+        if self.password_confirmation is not None:
+            blocked = self.password_confirmation.blockSignals(True)
+            self.password_confirmation.clear()
+            self.password_confirmation.blockSignals(blocked)
         self.result.hide()
         self.results = []
         self.openDir.hide()
@@ -378,18 +423,28 @@ class Window(QMainWindow):
         self.job = proc
 
         def ready():
-            proc.write(data)
-            proc.closeWriteChannel()
+            nonlocal data
+            try:
+                if self.job is proc:
+                    proc.write(data)
+                    proc.closeWriteChannel()
+            finally:
+                data = b""
+
+        def finished(code, status):
+            nonlocal data
+            data = b""
+            self.complete(proc)
+
+        def failed(error):
+            nonlocal data
+            if error == QProcess.ProcessError.FailedToStart:
+                data = b""
+                self.complete(proc, "Could not start the file tool.")
 
         proc.started.connect(ready)
-        proc.finished.connect(lambda code, status: self.complete(proc))
-        proc.errorOccurred.connect(
-            lambda error: (
-                self.complete(proc, "Could not start the file tool.")
-                if error == QProcess.ProcessError.FailedToStart
-                else None
-            )
-        )
+        proc.finished.connect(finished)
+        proc.errorOccurred.connect(failed)
         self.set_busy(True)
         cmd = runner_argv()
         proc.start(cmd[0], cmd[1:])

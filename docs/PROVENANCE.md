@@ -9,7 +9,7 @@ Source: maxxxbond/pentad, GPL-3.0-only, commit `d919cbbad847f3a42c56f28c730b0ede
 - `tools/pentad_tool_media.py` → `src/pentad_tools/engine/pentad_tool_media.py`: `647abb64314383fd2fea79375314f17495171d130b5a9577723ba12d119cd70d`
 - `tools/pentad_tool_pdf.py` → `src/pentad_tools/engine/pentad_tool_pdf.py`: `1efb302604e1fcaa2673849bce8605ada0ceb5c36f5af8d794c2d2ea8cb27c12`
 
-The local registry now exposes 25 documented operations, of which 22 are available in the basic Qt form. Upstream files include other functions that are not public standalone entrypoints. New host, protocols, tests and packaging: GPL-3.0-only. This checkout does not bundle Qt, encoders or codecs.
+The local registry now exposes 27 documented operations, of which 24 are available in the basic Qt form. Upstream files include other functions that are not public standalone entrypoints. New host, protocols, tests and packaging: GPL-3.0-only. This checkout does not bundle Qt, encoders or codecs.
 
 The original `LICENSE`, `TRADEMARK.md`, and all eleven files under `LICENSES/` are retained byte-for-byte from the same commit, including notices for assets used elsewhere in Pentad. The [NOTICE](../NOTICE) and [third-party scope](third-party/README.md) distinguish this inherited inventory from the standalone wheel contents.
 
@@ -30,3 +30,7 @@ The new local barcode module builds on the QR parser concept in GPL-3.0-only [Pe
 ## Local CLI discovery and launch (2026-12-31)
 
 Reuse the isolated runner launch from [Tools #1](https://github.com/maxxxbond/pentad-tools/pull/1); the engine continues running with Python `-I`. For already validated ordinary UTF-8 POSIX URL paths, the standard-library percent decoder avoids importing the HTTP/TLS/proxy machinery; unusual encodings and platform-specific paths retain the standard-library URL-to-path conversion. No third-party code or dependency is added.
+
+## PDF password operations
+
+The existing local qpdf operation was exposed with explicit sensitive fields, a separate random owner password, private argument and output modes, version preflight, error redaction and a local-only GUI confirmation. The qpdf [CLI documentation](https://qpdf.readthedocs.io/en/stable/cli.html#encryption) describes the 11.7+ unambiguous flag syntax and AES-256; the [qpdf encryption implementation](https://github.com/qpdf/qpdf/blob/main/libqpdf/QPDF_encryption.cc) applies the 127-byte password bound. No cryptographic algorithm or third-party source is copied into Pentad.

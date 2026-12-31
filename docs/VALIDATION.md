@@ -28,3 +28,13 @@ Release gates: install a clean wheel without Quickshell or Hyprland; show native
 
 35/35 local tests passed, including actual ZBar + qrencode fixtures for Unicode, leading/trailing whitespace, multiple lines, CR/LF, CDATA delimiter, binary data and multi-code image, malformed XML/limits, exact counts, output bounds and recovery. Confirmed the signed-byte Base64 corruption in native ZBar 0.23.93 (upstream PR 311); the corrected shared decoder returns the raw exact bytes and never guesses positional association across mismatched records.
 - Clean installed candidate decoded all six native synthetic text payloads exactly, including CR/LF, CJK and emoji. Separate installed CLI fixture medians (12 runs) were 116.204 ms plain XML and 128.051 ms for the Unicode/Base64 recovery case; distinct inputs, not an end-to-end startup comparison. The existing 17 upstream image geometry/HEIF/MPO tests also passed again.
+
+## Cold discovery and isolated launcher
+
+The installed prior and optimized wheels produced identical results on randomized paired synthetic fixtures (20 measured runs each, four warmups). Median list 39.004 → 33.031 ms, checksum 102.542 → 63.895 ms, and barcode 117.202 → 88.683 ms; the discovery probe count was 29 → 9. These are CLI timings, not whole-desktop startup. 38 standalone and 17 original geometry/HEIF/MPO tests passed. The Shell client uses the additive package version when present and retains compatibility with older protocol-1 owners.
+
+## PDF password operations
+
+- 27 public CLI actions / 24 basic GUI actions. 25 of the Shell's 30 file actions accept their actual option/count contract, including exact password whitespace; the remaining five are vertical video, subtitles, silence trimming and archive extraction/creation.
+- 45/45 installed-wheel tests passed with native fixtures and offscreen Qt, including real AES-256 protect/unlock, Unicode/leading/trailing whitespace, wrong password, actual 127-byte boundary and rejection of 128 bytes, source/collision preservation, private output permissions, older qpdf rejection before creating the argument file, a separate random owner password, masked confirmation and clearing both fields on dispatch/failure, secret-bearing diagnostic redaction, and terminating a waiting qpdf stand-in without leftover arguments, partial output or running child.
+- Eight actual offscreen form checks at 1×/1.25×/1.5×/2× device-pixel ratios and 620×450 light / 335×320 dark. Both secret fields and Run are reachable and stay within the window; a mismatched confirmation blocks Run. No real desktop, native file dialogs or distribution packages were tested. Temporary-file deletion is normal cleanup, not forensic erasure.

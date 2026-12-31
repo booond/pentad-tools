@@ -8,7 +8,7 @@ import unittest
 try:
     from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLineEdit
     from pentad_tools.gui import Window
 except ImportError:
     Window = None
@@ -76,6 +76,48 @@ class Gui(unittest.TestCase):
         QTest.mouseClick(self.w.remove, Qt.MouseButton.LeftButton)
         self.assertFalse(self.w.run.isEnabled())
         self.assertEqual(self.w.inputs.count(), 0)
+
+    @unittest.skipUnless(shutil.which("qpdf"), "Requires qpdf")
+    def test_pdf_password_masked_cleared_after_dispatch_and_failure(self):
+        from test_standalone import pdf_bytes
+        initial=pdf_bytes("PDF fixture")
+        src=self.root / "source.pdf"
+        src.write_bytes(initial)
+        self.select("pdf.lock")
+        self.w.add_files([src])
+        field=self.w.extra_widgets["password"]
+        self.assertEqual(field.echoMode(),QLineEdit.EchoMode.Password)
+        self.assertFalse(self.w.run.isEnabled())
+        password="  -synthetic Київ💙  "
+        field.setText(password)
+        self.assertFalse(self.w.run.isEnabled())
+        confirm = self.w.password_confirmation
+        self.assertEqual(confirm.echoMode(), QLineEdit.EchoMode.Password)
+        confirm.setText("mismatch")
+        self.assertFalse(self.w.run.isEnabled())
+        self.assertIsNone(self.w.job)
+        confirm.setText(password)
+        self.assertTrue(self.w.run.isEnabled())
+        result=self.click_run()
+        self.assertTrue(result["ok"],result)
+        self.assertEqual(field.text(),"")
+        self.assertEqual(confirm.text(),"")
+        self.assertNotIn(password,self.w.state.text())
+        locked=self.root / result["outputs"][0]["name"]
+        self.w.inputs.clear()
+        self.select("pdf.unlock")
+        self.w.add_files([locked])
+        field=self.w.extra_widgets["password"]
+        field.setText("wrong-fixture")
+        result=self.click_run()
+        self.assertFalse(result["ok"])
+        self.assertEqual(field.text(),"")
+        self.assertNotIn("wrong-fixture",self.w.state.text())
+        field.setText(password)
+        result=self.click_run()
+        self.assertTrue(result["ok"],result)
+        self.assertEqual(field.text(),"")
+        self.assertEqual(src.read_bytes(),initial)
 
     @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick")
     def test_gui_creates_real_webp_and_preserves_input(self):

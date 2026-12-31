@@ -1,6 +1,7 @@
 """PDF operations of the sidebar file tools.
 """
 import os
+import re
 
 from pentad_tool_core import MAX_TEXT, ToolError, _savings, check_cancelled, choice, each, page_ranges, parse_pages, run, secret, split_name
 
@@ -166,25 +167,68 @@ def _argfile(job, lines):
     return '@' + path.name
 
 
+def _require_encrypt_flags(job):
+    # The unambiguous option form is available from qpdf 11.7. Never fall
+    # back to positional arguments or pass a password to an older binary.
+    try:
+        _, output, _ = run(['qpdf', '--version'], job.work, 5, max_output=4096)
+    except ToolError as error:
+        if error.reason == 'unavailable':
+            raise ToolError('qpdf is not installed', reason='unavailable') from None
+        if error.reason == 'timeout':
+            raise ToolError('qpdf version check timed out', reason='timeout') from None
+        raise ToolError('Could not verify the installed qpdf version') from None
+    match = re.match(rb'qpdf version ([0-9]{1,6})\.([0-9]{1,6})(?:\.|\s|$)', output.strip())
+    if not match or (int(match[1]), int(match[2])) < (11, 7):
+        raise ToolError('Protect PDF requires qpdf 11.7 or newer', reason='unsupported')
+
+
+def _run_password_job(job, lines, command, *, unlocking):
+    # qpdf reads one argument per line from a mode-0600 argument file. The
+    # only password-bearing path is in the private job directory and is removed
+    # on completion, failure or cancellation. Never forward native diagnostics
+    # for a secret-bearing invocation: qpdf may echo an invalid argument.
+    args = _argfile(job, lines)
+    try:
+        run(command(args), job.work, 300, ok_codes=(0, 3), max_output=512 * 1024)
+    except ToolError as error:
+        if error.reason == 'unavailable':
+            raise ToolError('qpdf is not installed', reason='unavailable') from None
+        if error.reason == 'timeout':
+            raise ToolError('PDF password operation timed out', reason='timeout') from None
+        raise ToolError('Could not unlock PDF; check the password and file' if unlocking
+                        else 'Could not protect PDF; check the file and password') from None
+    finally:
+        job.scratch('qpdf-args').unlink(missing_ok=True)
+
+
 def pdf_unlock(job, options):
     password = secret(options)
     name = _pdf(job, job.inputs[0])
     if not _encrypted(job, name):
         raise ToolError('This PDF is not password-protected')
-    try:
-        run(['qpdf', _argfile(job, [f'--password={password}']), '--decrypt', name, 'out.pdf'], job.work, 300, ok_codes=(0, 3))
-    except ToolError as error:
-        if error.reason == 'io' and 'password' in str(error).lower():
-            raise ToolError('Wrong password') from None
-        raise
+    _run_password_job(job, [f'--password={password}'],
+                      lambda args: ['qpdf', args, '--decrypt', name, 'out.pdf'], unlocking=True)
+    os.chmod(job.scratch('out.pdf'), 0o600)
     job.publish(job.scratch('out.pdf'), split_name(job.inputs[0].name)[0] + '-unlocked', '.pdf')
     return {}
 
 
 def pdf_lock(job, options):
     password = secret(options)
+    if len(password.encode('utf-8')) > 127:
+        raise ToolError('A new PDF password is limited to 127 UTF-8 bytes')
+    _require_encrypt_flags(job)
     name = _plain_pdf(job, job.inputs[0])
-    args = _argfile(job, ['--encrypt', f'--user-password={password}', f'--owner-password={password}', '--bits=256', '--'])
-    run(['qpdf', name, args, 'out.pdf'], job.work, 300, ok_codes=(0, 3))
+    # A separate random owner password avoids the same-password permission
+    # weakness. The user's password still opens or unlocks the result; no
+    # owner password is retained by the application.
+    import secrets
+    owner = secrets.token_urlsafe(32)
+    while owner == password:
+        owner = secrets.token_urlsafe(32)
+    _run_password_job(job, ['--encrypt', f'--user-password={password}', f'--owner-password={owner}', '--bits=256', '--'],
+                      lambda args: ['qpdf', name, args, 'out.pdf'], unlocking=False)
+    os.chmod(job.scratch('out.pdf'), 0o600)
     job.publish(job.scratch('out.pdf'), split_name(job.inputs[0].name)[0] + '-protected', '.pdf')
     return {}

@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -329,6 +331,186 @@ assert 'PySide6' not in sys.modules
         self.assertTrue(r["ok"], r)
         self.assertLess(r["text"].index("TWO"), r["text"].index("ONE"))
 
+    def test_pdf_secret_descriptor_and_bounds(self):
+        from pentad_tools.catalog import TOOLS, validate_options
+        for op in ("pdf.lock", "pdf.unlock"):
+            spec = TOOLS[op]
+            field = spec.fields[0]
+            self.assertEqual(field.kind, "secret")
+            self.assertTrue(field.describe()["sensitive"])
+            self.assertEqual(validate_options(spec, {"password": "  -Київ💙  "})["password"], "  -Київ💙  ")
+            for bad in ("", "line\nbreak", "a\r", "nul\0", "x"*513, "\ud800"):
+                with self.subTest(op=op, bad=repr(bad)[:40]), self.assertRaises(ValueError):
+                    validate_options(spec, {"password": bad})
+        with self.assertRaises(ValueError):
+            validate_options(TOOLS["pdf.lock"], {"password": "💙" * 32})
+        self.assertEqual(validate_options(TOOLS["pdf.lock"], {"password": "x"*127})["password"], "x"*127)
+
+    @unittest.skipUnless(shutil.which("qpdf") and shutil.which("pdftotext"), "Requires qpdf and Poppler")
+    def test_pdf_password_roundtrip_and_wrong_password(self):
+        src = self.root / "source.pdf"
+        initial = pdf_bytes("PDF PASSWORD FIXTURE")
+        src.write_bytes(initial)
+        occupied = self.root / "source-protected.pdf"
+        occupied.write_bytes(b"keep")
+        password = "  -Київ💙  "
+        protected = self.job("pdf.lock", [src], password=password)
+        self.assertTrue(protected["ok"], protected)
+        output = self.root / protected["outputs"][0]["name"]
+        self.assertNotEqual(output, occupied)
+        self.assertEqual(occupied.read_bytes(), b"keep")
+        self.assertEqual(subprocess.run(["qpdf", "--requires-password", str(output)], capture_output=True).returncode, 0)
+        locked_before = output.read_bytes()
+        bad = self.job("pdf.unlock", [output], password="wrong-fixture")
+        self.assertFalse(bad["ok"])
+        self.assertNotIn("wrong-fixture", json.dumps(bad))
+        unlocked = self.job("pdf.unlock", [output], password=password)
+        self.assertTrue(unlocked["ok"], unlocked)
+        plain = self.root / unlocked["outputs"][0]["name"]
+        read = subprocess.run(["pdftotext", str(plain), "-"], capture_output=True, check=True)
+        self.assertIn(b"PDF PASSWORD FIXTURE", read.stdout)
+        self.assertEqual(plain.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(src.read_bytes(), initial)
+        self.assertEqual(output.read_bytes(), locked_before)
+        self.assertFalse(list(self.root.glob(".pentad-tool-*")))
+
+    @unittest.skipUnless(shutil.which("qpdf"), "Requires qpdf")
+    def test_pdf_password_actual_utf8_byte_boundary(self):
+        src = self.root / "source.pdf"
+        initial = pdf_bytes("byte boundary")
+        src.write_bytes(initial)
+        password = "💙" * 31 + "abc"
+        self.assertEqual(len(password.encode("utf-8")), 127)
+        bad = self.job("pdf.lock", [src], password=password + "d")
+        self.assertFalse(bad["ok"])
+        self.assertFalse(list(self.root.glob("*protected*")))
+        locked = self.job("pdf.lock", [src], password=password)
+        self.assertTrue(locked["ok"], locked)
+        unlocked = self.job("pdf.unlock", [self.root / locked["outputs"][0]["name"]], password=password)
+        self.assertTrue(unlocked["ok"], unlocked)
+        self.assertEqual(src.read_bytes(), initial)
+        self.assertFalse(list(self.root.glob(".pentad-tool-*")))
+
+    def test_pdf_qpdf_argument_file_private_and_failure_redacted(self):
+        fake = self.root / "bin"
+        fake.mkdir()
+        marker = self.root / "probe.json"
+        qpdf = fake / "qpdf"
+        qpdf.write_text("""#!/usr/bin/env python3
+import json, os, sys, stat
+from pathlib import Path
+args = sys.argv[1:]
+if args == ['--version']:
+    print('qpdf version 12.2.0')
+    sys.exit(0)
+if args[0] == '--requires-password':
+    sys.exit(2)
+secret = os.environ['FIXTURE_PDF_PASSWORD']
+argument = next(a[1:] for a in args if a.startswith('@'))
+path = Path(argument)
+text = path.read_text()
+owner = next(line.split('=',1)[1] for line in text.splitlines() if line.startswith('--owner-password='))
+Path(os.environ['FIXTURE_PDF_MARKER']).write_text(json.dumps({
+    'private': stat.S_IMODE(path.stat().st_mode) == 0o600 and stat.S_IMODE(path.absolute().parent.stat().st_mode) == 0o700,
+    'not_argv': all(secret not in a for a in args),
+    'exact': '--user-password=' + secret in text and bool(owner) and owner != secret and all(owner not in a for a in args),
+}))
+print('native diagnostic: ' + secret, file=sys.stderr)
+sys.exit(2)
+""")
+        qpdf.chmod(0o700)
+        secret = "  -synthetic-password  "
+        self.env.update(PATH=str(fake)+":"+self.env.get("PATH",""), FIXTURE_PDF_PASSWORD=secret, FIXTURE_PDF_MARKER=str(marker))
+        src = self.root / "source.pdf"
+        src.write_bytes(pdf_bytes("fixture"))
+        result = self.job("pdf.lock", [src], password=secret)
+        self.assertFalse(result["ok"])
+        self.assertNotIn(secret, json.dumps(result))
+        self.assertEqual(json.loads(marker.read_text()), {"private":True,"not_argv":True,"exact":True})
+        self.assertFalse(list(self.root.glob(".pentad-tool-*")))
+        self.assertFalse(list(self.root.glob("*protected*")))
+
+    def test_pdf_rejects_old_qpdf_before_creating_argfile(self):
+        fake = self.root / "bin"
+        fake.mkdir()
+        qpdf = fake / "qpdf"
+        qpdf.write_text("""#!/usr/bin/env python3
+import sys
+if sys.argv[1:] == ['--version']:
+    print('qpdf version 11.6.4')
+    sys.exit(0)
+raise RuntimeError('Unexpected command after version failure')
+""")
+        qpdf.chmod(0o700)
+        self.env["PATH"] = str(fake) + ":" + self.env.get("PATH", "")
+        source = self.root / "source.pdf"
+        source.write_bytes(pdf_bytes("fixture"))
+        result = self.job("pdf.lock", [source], password="test-fixture")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "Protect PDF requires qpdf 11.7 or newer")
+        self.assertFalse(list(self.root.glob(".pentad-tool-*")))
+        self.assertFalse(list(self.root.glob("*protected*")))
+
+    def test_pdf_cancel_stops_native_child_and_removes_argfile_and_output(self):
+        fake = self.root / "bin"
+        fake.mkdir()
+        qpdf = fake / "qpdf"
+        qpdf.write_text("""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+if args == ['--version']:
+    print('qpdf version 12.2.0')
+    sys.exit(0)
+if args[0] == '--requires-password':
+    sys.exit(2)
+private = Path(next(a[1:] for a in args if a.startswith('@')))
+assert private.is_file() and private.stat().st_mode & 0o777 == 0o600
+Path('out.pdf').write_bytes(b'partial fixture')
+Path(os.environ['FIXTURE_QPDF_PID']).write_text(str(os.getpid()))
+time.sleep(30)
+""")
+        qpdf.chmod(0o700)
+        marker = self.root / "child.pid"
+        self.env.update(PATH=str(fake)+":"+self.env.get("PATH", ""), FIXTURE_QPDF_PID=str(marker))
+        source = self.root / "source.pdf"
+        initial = pdf_bytes("fixture")
+        source.write_bytes(initial)
+        secret = "cancel-fixture-secret"
+        request = json.dumps({"operation": "pdf.lock", "inputs": [source.as_uri()], "options": {"password": secret}}).encode()
+        with subprocess.Popen(runner_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              cwd=self.root, env=self.env) as proc:
+            try:
+                proc.stdin.write(request)
+                proc.stdin.close()
+                proc.stdin = None
+                deadline = time.monotonic() + 8
+                while not (marker.exists() and marker.read_text().strip()) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "qpdf stand-in did not start")
+                pid = int(marker.read_text())
+                self.assertEqual(len(list(self.root.glob(".pentad-tool-*/qpdf-args"))), 1)
+                proc.send_signal(signal.SIGTERM)
+                out, err = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 1)
+                self.assertEqual(json.loads(out), {"ok": False, "cancelled": True, "reason": "Canceled"})
+                self.assertEqual(err, b"")
+                self.assertNotIn(secret.encode(), out)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+                self.assertFalse(list(self.root.glob(".pentad-tool-*")))
+                self.assertFalse(list(self.root.glob("*protected*")))
+                self.assertEqual(source.read_bytes(), initial)
+            finally:
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5)
+
     def test_expanded_catalog_matches_real_engine_counts_and_option_contract(self):
         from pentad_tools.engine.pentad_file_tool import OPERATIONS
         from pentad_tools.runner import validate
@@ -344,8 +526,8 @@ assert 'PySide6' not in sys.modules
             "pdf.images",
         }
         self.assertTrue(added <= set(TOOLS))
-        self.assertEqual(len(TOOLS), 25)
-        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 22)
+        self.assertEqual(len(TOOLS), 27)
+        self.assertEqual(sum(spec.gui for spec in TOOLS.values()), 24)
         for op, spec in TOOLS.items():
             with self.subTest(op=op):
                 _, engine_min, engine_max = OPERATIONS.get(op, (None, 0, 0))
@@ -355,6 +537,8 @@ assert 'PySide6' not in sys.modules
                 self.assertLessEqual(spec.maximum, engine_max)
                 inputs = ["file:///fixture"] * spec.minimum
                 params = {"pages": "1"} if op in ("pdf.extract", "pdf.delete") else {}
+                if op in ("pdf.lock", "pdf.unlock"):
+                    params = {"password": "fixture"}
                 if op == "image.crop":
                     params = dict(
                         x="0",
@@ -366,7 +550,7 @@ assert 'PySide6' not in sys.modules
                 valid = validate(dict(operation=op, inputs=inputs, options=params))
                 if spec.option:
                     self.assertEqual(valid["options"][spec.option], spec.choices[0])
-                if op in ("pdf.extract", "pdf.delete", "image.crop"):
+                if op in ("pdf.extract", "pdf.delete", "image.crop", "pdf.lock", "pdf.unlock"):
                     with self.assertRaises(ValueError):
                         validate(dict(operation=op, inputs=inputs, options={}))
                 with self.assertRaises(ValueError):
