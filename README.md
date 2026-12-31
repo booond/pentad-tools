@@ -18,9 +18,12 @@ Select a tool, drop files or choose **Add files**, set an option and press **Run
 
 | Operation | Additional local programs |
 |---|---|
-| Convert, resize, rotate/flip images | ImageMagick 7 (`magick`); codecs vary by build |
+| Convert, resize, rotate/flip, compress, remove metadata, images to PDF | ImageMagick 7 (`magick`); codecs and PDF policy vary by build |
 | Read text from image (OCR) | Tesseract and a language pack; uses the installed default |
-| Merge PDF | `qpdf` |
+| Read QR codes or barcodes | ZBar (`zbarimg`); image format support may vary |
+| Merge, split, rotate all PDF pages | `qpdf` |
+| Compress PDF | `qpdf`, Ghostscript (`gs`) |
+| Render PDF pages as PNG/JPEG (150 dpi) | `qpdf`, Poppler’s `pdftoppm` |
 | PDF to text | `qpdf`, Poppler's `pdftotext` |
 | Video to GIF, extract an audio track | FFmpeg (`ffmpeg`), encoder support varies |
 | File checksum | Python standard library |
@@ -29,7 +32,7 @@ Select a tool, drop files or choose **Add files**, set an option and press **Run
 
 ## Shell / standalone migration
 
-The code for file operations was extracted unmodified from [maxxxbond/pentad at d919cbb](https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/tools). See [provenance](docs/PROVENANCE.md). The regular Qt window and command line share the same operation catalog and launch the same isolated runner. The existing sidebar view imports `qs.features.sidebar` and shell services; copying it would not make a standalone program. Our Qt Widgets host needs only Qt Essentials. No Pentad configuration is consulted by the nine public operations.
+The code for file operations was extracted unmodified from [maxxxbond/pentad at d919cbb](https://github.com/maxxxbond/pentad/tree/d919cbbad847f3a42c56f28c730b0ede15f529d0/tools). See [provenance](docs/PROVENANCE.md). The regular Qt window and command line share the same operation catalog and launch the same isolated runner. The existing sidebar view imports `qs.features.sidebar` and shell services; copying it would not make a standalone program. Our Qt Widgets host needs only Qt Essentials. No Pentad configuration is consulted by the 17 public operations. Image and PDF compression return only smaller results; original files are kept.
 
 Only this standalone repository changes in this extraction. Until the shell points to a pinned standalone version, its old helper remains in the upstream repository. Do not fork feature development into both copies: next migrate the shell's caller to protocol v1, with parity checks and its current helper as a temporary compatibility fallback. Not all upstream operations are exposed yet; branded workflows, network translation and shell-dependent UI are outside this first cut.
 

@@ -234,6 +234,219 @@ class Contract(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         self.assertLess(r["text"].index("TWO"), r["text"].index("ONE"))
 
+    def test_expanded_catalog_matches_real_engine_counts_and_option_contract(self):
+        from pentad_tools.engine.pentad_file_tool import OPERATIONS
+        from pentad_tools.runner import validate
+
+        added = {
+            "image.strip",
+            "image.compress",
+            "image.pdf",
+            "image.barcode",
+            "pdf.compress",
+            "pdf.split",
+            "pdf.rotate",
+            "pdf.images",
+        }
+        self.assertTrue(added <= set(TOOLS))
+        self.assertEqual(len(TOOLS), 17)
+        for op, spec in TOOLS.items():
+            with self.subTest(op=op):
+                _, engine_min, engine_max = OPERATIONS[op]
+                self.assertGreaterEqual(spec.minimum, engine_min)
+                self.assertLessEqual(spec.maximum, engine_max)
+                inputs = ["file:///fixture"] * spec.minimum
+                valid = validate(dict(operation=op, inputs=inputs, options={}))
+                if spec.option:
+                    self.assertEqual(valid["options"], {spec.option: spec.choices[0]})
+                with self.assertRaises(ValueError):
+                    validate(
+                        dict(
+                            operation=op, inputs=inputs, options={"not_an_option": "x"}
+                        )
+                    )
+        self.assertTrue(TOOLS["image.barcode"].read_only)
+        self.assertTrue(TOOLS["image.ocr"].read_only)
+        self.assertFalse(TOOLS["image.strip"].read_only)
+        self.assertEqual(TOOLS["image.compress"].choices[0], "75")
+        self.assertEqual(TOOLS["pdf.compress"].choices[0], "ebook")
+
+    @unittest.skipUnless(
+        shutil.which("qrencode") and shutil.which("zbarimg"),
+        "Requires native QR encoder and reader",
+    )
+    def test_barcode_real_qr_and_no_output(self):
+        first = self.root / "зразок QR.png"
+        second = self.root / "QR2.png"
+        for p, text in [
+            (first, "https://example.com/qr-style"),
+            (second, "Привіт Пентад"),
+        ]:
+            subprocess.run(
+                ["qrencode", "-o", str(p), "-s", "8"],
+                input=text.encode(),
+                check=True,
+                env=self.env,
+            )
+        before = [p.read_bytes() for p in (first, second)]
+        result = self.job("image.barcode", [first, second])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(
+            result["text"].splitlines(),
+            ["https://example.com/qr-style", "Привіт Пентад"],
+        )
+        self.assertEqual(result["outputs"], [])
+        self.assertEqual(before, [p.read_bytes() for p in (first, second)])
+        self.assertFalse(self.job("image.barcode", [first], unknown="x")["ok"])
+        blank = self.root / "blank.png"
+        blank.write_bytes(png_bytes(100, 100))
+        result = self.job("image.barcode", [blank])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["text"], "")
+        self.assertEqual(result["outputs"], [])
+
+    @unittest.skipUnless(shutil.which("magick"), "Requires ImageMagick 7")
+    def test_image_metadata_and_compression_preserve_originals(self):
+        src = self.root / "metadata.png"
+        subprocess.run(
+            [
+                "magick",
+                "-size",
+                "100x100",
+                "xc:blue",
+                "-set",
+                "comment",
+                "synthetic-private-fixture",
+                "-define",
+                "png:compression-level=0",
+                str(src),
+            ],
+            check=True,
+            env=self.env,
+        )
+        before = src.read_bytes()
+        self.assertIn(b"synthetic-private-fixture", before)
+        r = self.job("image.strip", [src])
+        self.assertTrue(r["ok"], r)
+        out = self.root / r["outputs"][0]["name"]
+        self.assertNotIn(b"synthetic-private-fixture", out.read_bytes())
+        self.assertEqual(src.read_bytes(), before)
+        r = self.job("image.compress", [src], quality="75")
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(r["outputs"], r)
+        small = self.root / r["outputs"][0]["name"]
+        self.assertLess(small.stat().st_size, len(before))
+        self.assertEqual(src.read_bytes(), before)
+        r = self.job("image.compress", [small])
+        self.assertTrue(r["ok"], r)
+        for item in r["outputs"]:
+            self.assertLess(
+                (self.root / item["name"]).stat().st_size, small.stat().st_size
+            )
+        self.assertEqual(src.read_bytes(), before)
+
+    @unittest.skipUnless(
+        shutil.which("magick") and shutil.which("qpdf"),
+        "Requires ImageMagick and qpdf fixture inspection",
+    )
+    def test_images_to_pdf_preserves_input_order_and_count(self):
+        a = self.root / "first.png"
+        b = self.root / "second.png"
+        a.write_bytes(png_bytes(13, 9))
+        b.write_bytes(png_bytes(21, 7))
+        before = [a.read_bytes(), b.read_bytes()]
+        result = self.job("image.pdf", [a, b])
+        # ImageMagick policy may deliberately disable PDF writing. A refusal must publish nothing.
+        if not result["ok"]:
+            self.assertRegex(
+                result["reason"].lower(),
+                r"policy|not authorized|no encode delegate|not allowed",
+            )
+            self.assertEqual([a.read_bytes(), b.read_bytes()], before)
+            self.assertFalse(any(self.root.glob("*.pdf")))
+            return
+        out = self.root / result["outputs"][0]["name"]
+        self.assertEqual(
+            subprocess.check_output(
+                ["qpdf", "--show-npages", str(out)], env=self.env
+            ).strip(),
+            b"2",
+        )
+        self.assertEqual([a.read_bytes(), b.read_bytes()], before)
+
+    @unittest.skipUnless(shutil.which("qpdf"), "Requires qpdf")
+    def test_pdf_split_and_all_page_rotation(self):
+        a = self.root / "first.pdf"
+        b = self.root / "second.pdf"
+        a.write_bytes(pdf_bytes("FIRST"))
+        b.write_bytes(pdf_bytes("SECOND"))
+        combined = self.job("pdf.merge", [a, b])
+        self.assertTrue(combined["ok"], combined)
+        merged = self.root / combined["outputs"][0]["name"]
+        original = merged.read_bytes()
+        split = self.job("pdf.split", [merged], every="1")
+        self.assertTrue(split["ok"], split)
+        folder = self.root / split["outputs"][0]["name"]
+        parts = sorted(folder.glob("*.pdf"))
+        self.assertEqual(len(parts), 2)
+        for part in parts:
+            self.assertEqual(
+                subprocess.check_output(
+                    ["qpdf", "--show-npages", str(part)], env=self.env
+                ).strip(),
+                b"1",
+            )
+        turned = self.job("pdf.rotate", [merged], angle="90")
+        self.assertTrue(turned["ok"], turned)
+        rotated = self.root / turned["outputs"][0]["name"]
+        structure = json.loads(
+            subprocess.check_output(["qpdf", "--json", str(rotated)], env=self.env)
+        )
+        pages = structure["pages"]
+        objects = structure["qpdf"][1]
+        self.assertEqual(len(pages), 2)
+        for page in pages:
+            self.assertEqual(objects["obj:" + page["object"]]["value"]["/Rotate"], 90)
+        self.assertEqual(merged.read_bytes(), original)
+        self.assertFalse(self.job("pdf.rotate", [merged], angle="90", pages="1")["ok"])
+
+    @unittest.skipUnless(
+        shutil.which("qpdf") and shutil.which("gs"), "Requires qpdf and Ghostscript"
+    )
+    def test_pdf_compression_only_publishes_smaller(self):
+        a = self.root / "uncompressed.pdf"
+        a.write_bytes(pdf_bytes("FIXTURE") + b"\n" + b"% padding\n" * 5000)
+        before = a.read_bytes()
+        result = self.job("pdf.compress", [a], level="ebook")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["outputs"], result)
+        p = self.root / result["outputs"][0]["name"]
+        self.assertLess(p.stat().st_size, len(before))
+        self.assertEqual(
+            subprocess.check_output(
+                ["qpdf", "--show-npages", str(p)], env=self.env
+            ).strip(),
+            b"1",
+        )
+        self.assertEqual(a.read_bytes(), before)
+
+    @unittest.skipUnless(
+        shutil.which("qpdf") and shutil.which("pdftoppm"), "Requires qpdf and Poppler"
+    )
+    def test_pdf_render_fixed_150dpi(self):
+        src = self.root / "source.pdf"
+        src.write_bytes(pdf_bytes("PAGE"))
+        before = src.read_bytes()
+        result = self.job("pdf.images", [src], format="png")
+        self.assertTrue(result["ok"], result)
+        folder = self.root / result["outputs"][0]["name"]
+        pages = list(folder.glob("*.png"))
+        self.assertEqual(len(pages), 1)
+        # 300 x 150 points at 150 DPI; fixed rendering preset, not arbitrary resolution.
+        self.assertEqual(struct.unpack(">II", pages[0].read_bytes()[16:24]), (625, 313))
+        self.assertEqual(src.read_bytes(), before)
+        self.assertFalse(self.job("pdf.images", [src], format="png", dpi="300")["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

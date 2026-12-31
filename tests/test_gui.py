@@ -138,6 +138,54 @@ class Gui(unittest.TestCase):
             self.assertFalse((self.root / "test.jpg").exists())
             self.assertFalse(any(self.root.glob(".pentad-tool-*")))
 
+    @unittest.skipUnless(
+        shutil.which("qrencode") and shutil.which("zbarimg"),
+        "Requires native QR encoder/reader",
+    )
+    def test_barcode_gui_is_read_only_and_returns_text(self):
+        import subprocess
+
+        src = self.root / "QR приклад.png"
+        payload = "https://example.com/qr-style"
+        subprocess.run(
+            ["qrencode", "-o", str(src), "-s", "8"], input=payload.encode(), check=True
+        )
+        before = src.read_bytes()
+        self.select("image.barcode")
+        self.w.add_files([src])
+        self.assertIn("Reads files", self.w.state.text())
+        self.assertFalse(self.w.option.isVisible())
+        self.assertIsNone(self.w.job)
+        result = self.click_run()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.w.result.toPlainText(), payload)
+        self.assertFalse(self.w.openDir.isVisible())
+        self.assertEqual(src.read_bytes(), before)
+        self.assertEqual(list(self.root.iterdir()), [src])
+
+    def test_catalog_refresh_probes_dependencies_once_and_live(self):
+        from unittest.mock import patch
+
+        src = self.root / "fixture.pdf"
+        src.write_bytes(b"fixture")
+        self.w.add_files([src])
+        with patch(
+            "pentad_tools.catalog.which", side_effect=lambda name: "/fixture/" + name
+        ) as probes:
+            self.select("pdf.compress")
+            self.assertEqual(
+                probes.call_count, 2
+            )  # one qpdf and one gs; option repopulation is silent
+            self.assertEqual(self.w.option.currentText(), "ebook")
+            self.assertTrue(self.w.run.isEnabled())
+            probes.reset_mock()
+            self.w.refresh()
+            self.assertEqual(probes.call_count, 2)
+        with patch("pentad_tools.catalog.which", return_value=None):
+            self.w.refresh()
+            self.assertFalse(self.w.run.isEnabled())
+            self.assertIn("qpdf", self.w.state.text())
+
     def test_missing_dependency_and_mixed_state(self):
         from unittest.mock import patch
 

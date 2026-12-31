@@ -152,8 +152,12 @@ class Window(QMainWindow):
 
     def choose(self):
         spec = self.spec()
-        self.option.clear()
-        self.option.addItems(spec.choices)
+        blocked = self.option.blockSignals(True)
+        try:
+            self.option.clear()
+            self.option.addItems(spec.choices)
+        finally:
+            self.option.blockSignals(blocked)
         self.option.setVisible(bool(spec.option))
         self.option.setAccessibleName(spec.option or "Options")
         self.option.setToolTip(spec.option.capitalize())
@@ -175,21 +179,22 @@ class Window(QMainWindow):
         else:
             hint = (
                 "Reads files without modifying them."
-                if spec.id in {"checksum", "image.ocr"}
-                else "Writes a new file next to the first input."
+                if spec.read_only
+                else "Creates new results next to the first input; originals are kept."
             )
         self.state.setText(hint)
         self.results = []
         self.result.hide()
         self.openDir.hide()
-        self.update_buttons()
+        self.update_buttons(missing)
 
-    def update_buttons(self):
+    def update_buttons(self, missing=None):
         spec = self.spec()
+        ready = self.job is None and spec.minimum <= self.inputs.count() <= spec.maximum
+        # A refresh already checked the same tool. Selection/busy updates still
+        # check live availability when a valid job could actually start.
         self.run.setEnabled(
-            self.job is None
-            and not spec.missing()
-            and spec.minimum <= self.inputs.count() <= spec.maximum
+            ready and not (spec.missing() if missing is None else missing)
         )
         self.remove.setEnabled(self.job is None and bool(self.inputs.selectedItems()))
 
